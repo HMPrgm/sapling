@@ -1,18 +1,33 @@
 package main
 
 import (
-	"fmt"
+	"encoding/json"
+	"log"
 	"net/http"
+	"sapling/backend/internal/handlers"
 )
 
-func main() {
-	http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprintf(w, "Hello from the backend!")
-	})
+type Message struct {
+	Text string `json:"text"`
+}
 
-	fmt.Println("Server starting on port 8080...")
+func helloHandler(w http.ResponseWriter, r *http.Request) {
+	// Set the content type to application/json
+	w.Header().Set("Content-Type", "application/json")
+
+	// Create a message
+	message := Message{Text: "Hello from the Go backend!"}
+
+	// Encode the message as JSON and write it to the response
+	json.NewEncoder(w).Encode(message)
+}
+
+func main() {
+	http.HandleFunc("/api/videos", GetVideos)
+	http.HandleFunc("/api/hello", helloHandler)
+
+	log.Println("Starting server on :8080")
 	if err := http.ListenAndServe(":8080", nil); err != nil {
-		fmt.Printf("Error starting server: %s
-", err)
+		log.Fatal(err)
 	}
 }
