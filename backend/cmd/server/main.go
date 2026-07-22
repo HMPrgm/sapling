@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"log"
 	"net/http"
-	"sapling/backend/internal/handlers"
+	"sapling/internal/handlers"
 )
 
 type Message struct {
@@ -23,7 +23,7 @@ func helloHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func main() {
-	http.HandleFunc("/api/videos", GetVideos)
+	http.HandleFunc("/api/videos", handlers.GetVideos)
 	http.HandleFunc("/api/hello", helloHandler)
 
 	log.Println("Starting server on :8080")
