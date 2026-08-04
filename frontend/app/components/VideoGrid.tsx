@@ -54,7 +54,7 @@ export default function VideoGrid() {
     if (isLoading || videos.length === 0) {
         return (
             <div className="flex items-center justify-center h-64 text-gray-500 dark:text-gray-400">
-                Video's laden...
+                Videos loading...
             </div>
         );
     }
