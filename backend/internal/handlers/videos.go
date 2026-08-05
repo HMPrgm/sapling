@@ -2,169 +2,78 @@ package handlers
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"os"
 	"sapling/internal/models"
+	"strconv"
+	"strings"
 )
 
 func GetVideos(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusOK)
-
-	videos := []models.YouTubeVideo{
-		{
-			ID:          "zJS5GquVyDc",
-			Title:       "Learn Dutch (Flemish): \"Volgens mij + hypothese\" (CEFR B1)",
-			Description: "Learn how to use 'volgens mij' and formulate hypotheses in Flemish Dutch. Includes grammar rules regarding verb inversion and real-speech listening exercises.",
-			Thumbnail:   "https://img.youtube.com/vi/zJS5GquVyDc/hqdefault.jpg",
-			Channel:     "Leernederlands",
-			Duration:    "08:44",
-			Views:       5520,
-			Likes:       247,
-			Dislikes:    0,
-			Comments:    []string{"Zeer duidelijk uitgelegd, bedankt!", "Great Flemish grammar lesson."},
-			Date:        "2022-07-19",
-			URL:         "https://www.youtube.com/watch?v=zJS5GquVyDc",
-			Level:       "B1",
-			Tags:        []string{"Flemish", "Grammar", "Volgens mij", "B1", "Hypothese"},
-			Dialect:     "Flemish",
-		},
-		{
-			ID:          "Vj6VTjnI5dY",
-			Title:       "Interesting Facts about Belgium. Dutch/Flemish Listening Practice (nt2)",
-			Description: "A podcast episode discussing eight interesting and fun facts about Belgium to practice your Flemish listening skills and learn about Belgian culture.",
-			Thumbnail:   "https://img.youtube.com/vi/Vj6VTjnI5dY/hqdefault.jpg",
-			Channel:     "Dutch with Aline",
-			Duration:    "09:26",
-			Views:       1453,
-			Likes:       68,
-			Dislikes:    0,
-			Comments:    []string{"Interessante weetjes over België!", "I love the pacing of this podcast, very easy to follow."},
-			Date:        "2023-10-20",
-			URL:         "https://www.youtube.com/watch?v=Vj6VTjnI5dY",
-			Level:       "B1-B2",
-			Tags:        []string{"Flemish", "Belgium", "Culture", "Listening Practice", "NT2"},
-			Dialect:     "Flemish",
-		},
-		{
-			ID:          "JtOe3YoiDhI",
-			Title:       "Dutch Conversation for Beginners | 40 Dutch Phrases to Know",
-			Description: "Learn 40 essential Dutch phrases for daily conversations. A great starting point for beginners building their vocabulary and listening comprehension.",
-			Thumbnail:   "https://img.youtube.com/vi/JtOe3YoiDhI/hqdefault.jpg",
-			Channel:     "Language of Earth",
-			Duration:    "11:25",
-			Views:       682416,
-			Likes:       14123,
-			Dislikes:    0,
-			Comments:    []string{"Very helpful pronunciation guide.", "I use these every day in the Netherlands."},
-			Date:        "2022-07-26",
-			URL:         "https://www.youtube.com/watch?v=JtOe3YoiDhI",
-			Level:       "A1",
-			Tags:        []string{"Dutch", "Beginners", "Vocabulary", "Phrases", "A1"},
-			Dialect:     "Dutch",
-		},
-		{
-			ID:          "pA9QYDRP-FU",
-			Title:       "Dutch listening B1-B2 - Nederlands luisteren B1-B2 Week 6",
-			Description: "Advanced listening practice for B1 and B2 students. Features clear, medium-paced Dutch speaking to help adapt to natural speech patterns.",
-			Thumbnail:   "https://img.youtube.com/vi/pA9QYDRP-FU/hqdefault.jpg",
-			Channel:     "Dutch Today",
-			Duration:    "12:49",
-			Views:       40955,
-			Likes:       1579,
-			Dislikes:    0,
-			Comments:    []string{"Exactly the level I need right now.", "Bedankt voor de goede oefening!"},
-			Date:        "2024-02-11",
-			URL:         "https://www.youtube.com/watch?v=pA9QYDRP-FU",
-			Level:       "B1-B2",
-			Tags:        []string{"Dutch", "Listening", "B1", "B2", "NT2"},
-			Dialect:     "Dutch",
-		},
-		{
-			ID:          "TVe8eUOQ2lk",
-			Title:       "Dutch B1 listening exercises ! Can you tackle the intermediate level ?",
-			Description: "A series of intermediate B1 listening exercises designed to test your comprehension of longer sentences and slightly faster Dutch audio.",
-			Thumbnail:   "https://img.youtube.com/vi/TVe8eUOQ2lk/hqdefault.jpg",
-			Channel:     "Dutch Round 1",
-			Duration:    "17:55",
-			Views:       18769,
-			Likes:       754,
-			Dislikes:    0,
-			Comments:    []string{"Challenging but doable. Good practice.", "The questions at the end really test if you understood."},
-			Date:        "2021-07-04",
-			URL:         "https://www.youtube.com/watch?v=TVe8eUOQ2lk",
-			Level:       "B1",
-			Tags:        []string{"Dutch", "Intermediate", "Listening", "Exercises", "B1"},
-			Dialect:     "Dutch",
-		},
-		{
-			ID:          "fSMvBF6ESMY",
-			Title:       "100 Easy Dutch Words | Dutch Language Lessons",
-			Description: "Master the 100 most common and easy words in the Dutch language. Perfect for absolute beginners starting to build their foundational vocabulary.",
-			Thumbnail:   "https://img.youtube.com/vi/fSMvBF6ESMY/hqdefault.jpg",
-			Channel:     "Language of Earth",
-			Duration:    "13:10",
-			Views:       171374,
-			Likes:       4479,
-			Dislikes:    0,
-			Comments:    []string{"Great for quick daily review.", "Nice and clear audio."},
-			Date:        "2023-08-14",
-			URL:         "https://www.youtube.com/watch?v=fSMvBF6ESMY",
-			Level:       "A1",
-			Tags:        []string{"Dutch", "Vocabulary", "Beginner", "100 Words", "A1"},
-			Dialect:     "Dutch",
-		},
-		{
-			ID:          "jSyrqH_MMOM",
-			Title:       "100 Words You Should Know When Coming to the Netherlands | Super Easy Dutch 20",
-			Description: "Street interviews and real-life context for the top 100 vocabulary words you need when visiting or moving to the Netherlands.",
-			Thumbnail:   "https://img.youtube.com/vi/jSyrqH_MMOM/hqdefault.jpg",
-			Channel:     "Easy Dutch",
-			Duration:    "12:43",
-			Views:       186884,
-			Likes:       7297,
-			Dislikes:    0,
-			Comments:    []string{"I love seeing these words used on the street.", "Super Easy Dutch is the best!"},
-			Date:        "2023-06-08",
-			URL:         "https://www.youtube.com/watch?v=jSyrqH_MMOM",
-			Level:       "A1",
-			Tags:        []string{"Dutch", "Vocabulary", "Street Interviews", "Travel", "A1"},
-			Dialect:     "Dutch",
-		},
-		{
-			ID:          "OGBdu2ri6ww",
-			Title:       "Learn Dutch with Vincent van Gogh's Story | Dutch Listening Practice B1-B2",
-			Description: "Improve your Dutch by listening to the biography of Vincent van Gogh. Includes English subtitles and a breakdown of historical vocabulary.",
-			Thumbnail:   "https://img.youtube.com/vi/OGBdu2ri6ww/hqdefault.jpg",
-			Channel:     "Dutch Stories",
-			Duration:    "10:58",
-			Views:       20478,
-			Likes:       964,
-			Dislikes:    0,
-			Comments:    []string{"Beautiful story and great dictation.", "I learned so much art vocabulary from this."},
-			Date:        "2025-06-24",
-			URL:         "https://www.youtube.com/watch?v=OGBdu2ri6ww",
-			Level:       "B1-B2",
-			Tags:        []string{"Dutch", "History", "Van Gogh", "Listening Practice", "B2"},
-			Dialect:     "Dutch",
-		},
-		{
-			ID:          "icnsu6HBrkE",
-			Title:       "ALLE Belgische Provincies UITGELEGD in 10 MINUTEN! (Tierlist)",
-			Description: "Practice standard Dutch Q&A formats. This video runs through everyday questions and how a native speaker would realistically answer them.",
-			Thumbnail:   "https://img.youtube.com/vi/icnsu6HBrkE/hqdefault.jpg",
-			Channel:     "Willem-Leopold XVIII",
-			Duration:    "11:40",
-			Views:       90364,
-			Likes:       2309,
-			Dislikes:    0,
-			Comments:    []string{"This gave me so much confidence to actually speak.", "The subtitles help immensely."},
-			Date:        "2025-12-22",
-			URL:         "https://www.youtube.com/watch?v=anqUBMBMG6Y",
-			Level:       "A1-A2",
-			Tags:        []string{"Dutch", "Conversations", "Q&A", "A1", "A2", "Speaking"},
-			Dialect:     "Dutch",
-		},
+	// 1. Fetch your stored videos (in reality, this comes from your DB)
+	storedVideos := []StoredVideo{
+		{ID: "_8JdMybVG7U", Level: "A1-A2", Dialect: "Dutch", Tags: []string{"Dutch", "Hotel"}},
+		{ID: "zJS5GquVyDc", Level: "B1", Dialect: "Flemish", Tags: []string{"Flemish", "Grammar"}},
 	}
 
-	json.NewEncoder(w).Encode(videos)
+	fmt.Println("Stored Videos:", storedVideos) // Debugging line
+	// 2. Extract IDs for the YouTube API batch request
+	var ids []string
+	storedMap := make(map[string]StoredVideo)
+	for _, sv := range storedVideos {
+		ids = append(ids, sv.ID)
+		storedMap[sv.ID] = sv
+	}
+	idString := strings.Join(ids, ",")
+
+	// 3. Call the YouTube API
+	apiKey := os.Getenv("YOUTUBE_API_KEY")  // Make sure this is set in your env
+	fmt.Println("YouTube API Key:", apiKey) // Debugging line
+	url := fmt.Sprintf("https://www.googleapis.com/youtube/v3/videos?part=snippet,contentDetails,statistics&id=%s&key=%s", idString, apiKey)
+
+	resp, err := http.Get(url)
+	if err != nil || resp.StatusCode != 200 {
+		http.Error(w, "Failed to fetch from YouTube", http.StatusInternalServerError)
+		return
+	}
+	defer resp.Body.Close()
+
+	var ytData YouTubeResponse
+	if err := json.NewDecoder(resp.Body).Decode(&ytData); err != nil {
+		http.Error(w, "Failed to decode YouTube response", http.StatusInternalServerError)
+		return
+	}
+
+	// 4. Merge the data
+	var finalVideos []models.YouTubeVideo
+	for _, item := range ytData.Items {
+		storedInfo := storedMap[item.ID]
+
+		views, _ := strconv.Atoi(item.Statistics.ViewCount)
+		likes, _ := strconv.Atoi(item.Statistics.LikeCount)
+
+		video := models.YouTubeVideo{
+			ID:          item.ID,
+			Title:       item.Snippet.Title,
+			Description: item.Snippet.Description,
+			Thumbnail:   item.Snippet.Thumbnails.High.URL,
+			Channel:     item.Snippet.ChannelTitle,
+			Duration:    formatDuration(item.ContentDetails.Duration),
+			Views:       views,
+			Likes:       likes,
+			Dislikes:    0,          // Not available in API
+			Comments:    []string{}, // Requires separate API call
+			Date:        item.Snippet.PublishedAt,
+			URL:         "https://www.youtube.com/watch?v=" + item.ID,
+			Level:       storedInfo.Level,
+			Tags:        storedInfo.Tags,
+			Dialect:     storedInfo.Dialect,
+		}
+		finalVideos = append(finalVideos, video)
+	}
+	fmt.Println("Final Videos:", finalVideos) // Debugging line
+	// 5. Send to frontend
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(finalVideos)
 }

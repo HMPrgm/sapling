@@ -4,7 +4,10 @@ import (
 	"encoding/json"
 	"log"
 	"net/http"
+	"os"
 	"sapling/internal/handlers"
+
+	"github.com/joho/godotenv"
 )
 
 type Message struct {
@@ -22,12 +25,27 @@ func helloHandler(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(message)
 }
 
-func main() {
+func setupRoutes() {
 	http.HandleFunc("/api/videos", handlers.GetVideos)
 	http.HandleFunc("/api/hello", helloHandler)
+}
 
-	log.Println("Starting server on :8080")
-	if err := http.ListenAndServe(":8080", nil); err != nil {
+func setupEnv() {
+	err := godotenv.Load()
+	if err != nil {
+		log.Fatal("Error loading .env file")
+	}
+
+}
+
+func main() {
+	setupRoutes()
+	setupEnv()
+
+	port := os.Getenv("PORT")
+
+	log.Println("Starting server on :" + port)
+	if err := http.ListenAndServe(":"+port, nil); err != nil {
 		log.Fatal(err)
 	}
 }
