@@ -5,7 +5,7 @@ import VideoGrid from './components/VideoGrid';
 
 export default function Home() {
   return (
-    <div>
+    <div className="dark:bg-zinc-900 p-4 flex flex-col min-h-screen">
       <Header></Header>
       <VideoGrid></VideoGrid>
       <Footer></Footer>

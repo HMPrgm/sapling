@@ -60,33 +60,32 @@ export default function VideoGrid() {
     }
 
     return (
-        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-x-4 gap-y-8">
+        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-x-4 gap-y-8 p-4" >
             {videos.map((video) => (
-                <Link 
-                    key={video.id} 
-                    href={video.url} 
-                    target="_blank" 
+                <Link
+                    key={video.id}
+                    href={video.url}
+                    target="_blank"
                     rel="noopener noreferrer"
                     className="flex flex-col group cursor-pointer w-full"
                 >
                     {/* Thumbnail */}
                     <div className="relative w-full aspect-video rounded-xl overflow-hidden bg-gray-200 dark:bg-zinc-800">
-                        <img 
-                            src={video.thumbnail} 
-                            alt={video.title} 
-                            className="object-cover w-full h-full transition-transform duration-200 group-hover:scale-105" 
+                        <img
+                            src={video.thumbnail}
+                            alt={video.title}
+                            className="object-cover w-full h-full transition-transform duration-200 group-hover:scale-105"
                         />
                         <span className="absolute bottom-1.5 right-1.5 bg-black/80 text-white text-xs font-semibold px-1.5 py-0.5 rounded">
                             {video.duration}
                         </span>
                     </div>
-
                     {/* Video Metadata */}
                     <div className="flex gap-3 mt-3">
                         <div className="w-9 h-9 rounded-full bg-gray-200 dark:bg-zinc-700 flex-shrink-0 flex items-center justify-center text-gray-600 dark:text-gray-300 font-bold uppercase mt-0.5 text-sm">
                             {video.channel.substring(0, 2)}
                         </div>
-                        
+
                         <div className="flex flex-col overflow-hidden">
                             <h3 className="text-[15px] font-semibold text-gray-900 dark:text-white line-clamp-2 leading-tight group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors">
                                 {video.title}
