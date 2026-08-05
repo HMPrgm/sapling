@@ -11,14 +11,12 @@ import (
 )
 
 func GetVideos(w http.ResponseWriter, r *http.Request) {
-	// 1. Fetch your stored videos (in reality, this comes from your DB)
+	// 1. Simulate DB
 	storedVideos := []StoredVideo{
-		{ID: "_8JdMybVG7U", Level: "A1-A2", Dialect: "Dutch", Tags: []string{"Dutch", "Hotel"}},
-		{ID: "zJS5GquVyDc", Level: "B1", Dialect: "Flemish", Tags: []string{"Flemish", "Grammar"}},
+		{ID: "_8JdMybVG7U", Level: "A1", Dialect: "nl", Tags: []string{"Dutch", "Hotel"}},
+		{ID: "zJS5GquVyDc", Level: "B1", Dialect: "fl", Tags: []string{"Flemish", "Grammar"}},
 	}
-
-	fmt.Println("Stored Videos:", storedVideos) // Debugging line
-	// 2. Extract IDs for the YouTube API batch request
+	// 2. Prepare IDs for YouTube API
 	var ids []string
 	storedMap := make(map[string]StoredVideo)
 	for _, sv := range storedVideos {
@@ -26,10 +24,8 @@ func GetVideos(w http.ResponseWriter, r *http.Request) {
 		storedMap[sv.ID] = sv
 	}
 	idString := strings.Join(ids, ",")
-
-	// 3. Call the YouTube API
-	apiKey := os.Getenv("YOUTUBE_API_KEY")  // Make sure this is set in your env
-	fmt.Println("YouTube API Key:", apiKey) // Debugging line
+	// 3. Fetch from YouTube API
+	apiKey := os.Getenv("YOUTUBE_API_KEY")
 	url := fmt.Sprintf("https://www.googleapis.com/youtube/v3/videos?part=snippet,contentDetails,statistics&id=%s&key=%s", idString, apiKey)
 
 	resp, err := http.Get(url)
@@ -47,6 +43,13 @@ func GetVideos(w http.ResponseWriter, r *http.Request) {
 
 	// 4. Merge the data
 	var finalVideos []models.YouTubeVideo
+	finalVideos = mergeVideos(ytData, storedMap, finalVideos)
+	// 5. Send to frontend
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(finalVideos)
+}
+
+func mergeVideos(ytData YouTubeResponse, storedMap map[string]StoredVideo, finalVideos []models.YouTubeVideo) []models.YouTubeVideo {
 	for _, item := range ytData.Items {
 		storedInfo := storedMap[item.ID]
 
@@ -72,8 +75,5 @@ func GetVideos(w http.ResponseWriter, r *http.Request) {
 		}
 		finalVideos = append(finalVideos, video)
 	}
-	fmt.Println("Final Videos:", finalVideos) // Debugging line
-	// 5. Send to frontend
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(finalVideos)
+	return finalVideos
 }

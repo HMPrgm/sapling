@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"os"
 	"sapling/internal/handlers"
-
 	"github.com/joho/godotenv"
 )
 
