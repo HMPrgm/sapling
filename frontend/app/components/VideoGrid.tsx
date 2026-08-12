@@ -64,7 +64,7 @@ export default function VideoGrid() {
             {videos.map((video) => (
                 <Link
                     key={video.id}
-                    href={video.url}
+                    href={`/videos/${video.id}`}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="flex flex-col group cursor-pointer w-full"

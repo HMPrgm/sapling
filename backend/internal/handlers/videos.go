@@ -49,6 +49,60 @@ func GetVideos(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(finalVideos)
 }
 
+func GetVideoByID(w http.ResponseWriter, r *http.Request) {
+	// Extract video ID from URL path
+	videoID := strings.TrimPrefix(r.URL.Path, "/api/videos/")
+	if videoID == "" {
+		http.Error(w, "Missing video ID", http.StatusBadRequest)
+		return
+	}
+
+	// Fetch video details from YouTube API
+	apiKey := os.Getenv("YOUTUBE_API_KEY")
+	url := fmt.Sprintf("https://www.googleapis.com/youtube/v3/videos?part=snippet,contentDetails,statistics&id=%s&key=%s", videoID, apiKey)
+
+	resp, err := http.Get(url)
+	if err != nil || resp.StatusCode != 200 {
+		http.Error(w, "Failed to fetch from YouTube", http.StatusInternalServerError)
+		return
+	}
+	defer resp.Body.Close()
+
+	var ytData YouTubeResponse
+	if err := json.NewDecoder(resp.Body).Decode(&ytData); err != nil {
+		http.Error(w, "Failed to decode YouTube response", http.StatusInternalServerError)
+		return
+	}
+
+	if len(ytData.Items) == 0 {
+		http.Error(w, "Video not found", http.StatusNotFound)
+		return
+	}
+
+	item := ytData.Items[0]
+	views, _ := strconv.Atoi(item.Statistics.ViewCount)
+	likes, _ := strconv.Atoi(item.Statistics.LikeCount)
+
+	video := models.YouTubeVideo{
+		ID:          item.ID,
+		Title:       item.Snippet.Title,
+		Description: item.Snippet.Description,
+		Thumbnail:   item.Snippet.Thumbnails.High.URL,
+		Channel:     item.Snippet.ChannelTitle,
+		Duration:    formatDuration(item.ContentDetails.Duration),
+		Views:       views,
+		Likes:       likes,
+		Dislikes:    0,          // Not available in API
+		Comments:    []string{}, // Requires separate API call
+		Date:        item.Snippet.PublishedAt,
+		URL:         "https://www.youtube.com/watch?v=" + item.ID,
+	}
+
+	// Send to frontend
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(video)
+}
+
 func mergeVideos(ytData YouTubeResponse, storedMap map[string]StoredVideo, finalVideos []models.YouTubeVideo) []models.YouTubeVideo {
 	for _, item := range ytData.Items {
 		storedInfo := storedMap[item.ID]

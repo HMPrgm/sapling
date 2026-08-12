@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"sapling/internal/handlers"
+
 	"github.com/joho/godotenv"
 )
 
@@ -26,6 +27,8 @@ func helloHandler(w http.ResponseWriter, r *http.Request) {
 
 func setupRoutes() {
 	http.HandleFunc("/api/videos", handlers.GetVideos)
+	http.HandleFunc("/api/videos/{id}", handlers.GetVideoByID)
+
 	http.HandleFunc("/api/hello", helloHandler)
 }
 

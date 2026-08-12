@@ -1,4 +1,9 @@
-import ReactPlayer from 'react-player/youtube';
+"use client";
+
+import dynamic from 'next/dynamic';
+
+// Next.js handles the import entirely on the client, avoiding the ESM errors
+const ReactPlayer = dynamic(() => import('react-player'), { ssr: false });
 
 export default function VideoPlayer({ videoUrl }: { videoUrl: string }) {
   return (
