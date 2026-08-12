@@ -1,0 +1,23 @@
+{
+  "name": "sapling",
+  "version": "1.0.0",
+  "description": "A dutch language learning tool!",
+  "homepage": "https://github.com/HMPrgm/sapling#readme",
+  "bugs": {
+    "url": "https://github.com/HMPrgm/sapling/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/HMPrgm/sapling.git"
+  },
+  "license": "ISC",
+  "author": "HMPrgm",
+  "type": "commonjs",
+  "main": "index.js",
+  "scripts": {
+    "dev": "concurrently -n \"GO,NEXT\" -c \"cyan,magenta\" \"cd backend && go run cmd/server/main.go\" \"cd frontend && npm run dev\""
+  },
+  "devDependencies": {
+    "concurrently": "^10.0.4"
+  }
+}
