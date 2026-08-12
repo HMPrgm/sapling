@@ -10,13 +10,25 @@ import (
 	"strings"
 )
 
+func getMapOfStoredVideos() map[string]StoredVideo {
+	videoMap := make(map[string]StoredVideo, len(storedVideos))
+	for _, sv := range storedVideos {
+		videoMap[sv.ID] = sv
+	}
+	return videoMap
+}
+
+var storedVideos = []StoredVideo{
+	{ID: "ZjxhGCbznis", Level: "B1", Dialect: "nl", Tags: []string{"Conversation"}},
+	{ID: "aU-BqBL7tZs", Level: "A2", Dialect: "fl", Tags: []string{"Comprehension"}},
+	{ID: "TL7oWQ97h58", Level: "A1", Dialect: "nl", Tags: []string{"Comprehension"}},
+}
+
+var videoMap = getMapOfStoredVideos()
+
 func GetVideos(w http.ResponseWriter, r *http.Request) {
 	// 1. Simulate DB
-	storedVideos := []StoredVideo{
-		{ID: "ZjxhGCbznis", Level: "B1", Dialect: "nl", Tags: []string{"Conversation"}},
-		{ID: "aU-BqBL7tZs", Level: "A2", Dialect: "fl", Tags: []string{"Comprehension"}},
-		{ID: "TL7oWQ97h58", Level: "A1", Dialect: "nl", Tags: []string{"Comprehension"}},
-	}
+
 	// 2. Prepare IDs for YouTube API
 	var ids []string
 	storedMap := make(map[string]StoredVideo)
@@ -53,8 +65,15 @@ func GetVideos(w http.ResponseWriter, r *http.Request) {
 func GetVideoByID(w http.ResponseWriter, r *http.Request) {
 	// Extract video ID from URL path
 	videoID := strings.TrimPrefix(r.URL.Path, "/api/videos/")
+
+	
 	if videoID == "" {
 		http.Error(w, "Missing video ID", http.StatusBadRequest)
+		return
+	}
+	storedInfo, exists := videoMap[videoID]
+	if !exists {
+		http.Error(w, "Video not found in stored videos", http.StatusNotFound)
 		return
 	}
 
@@ -97,6 +116,9 @@ func GetVideoByID(w http.ResponseWriter, r *http.Request) {
 		Comments:    []string{}, // Requires separate API call
 		Date:        item.Snippet.PublishedAt,
 		URL:         "https://www.youtube.com/watch?v=" + item.ID,
+		Level:       storedInfo.Level,
+		Tags:        storedInfo.Tags,
+		Dialect:     storedInfo.Dialect,
 	}
 
 	// Send to frontend

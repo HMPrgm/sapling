@@ -100,7 +100,13 @@ export default function SingleVideoView({ videoId }: { videoId: string }) {
 
                 
             </div>
-            
+            {/* Transcript Section */}
+            <div className="w-full lg:w-1/3 bg-gray-50 p-4 rounded-xl shadow-lg border border-gray-200">
+                <h2 className="text-lg font-semibold text-gray-900 mb-3">Transcript</h2>
+                <div className="text-gray-700 text-sm leading-relaxed">
+                    {video.description}
+                </div>
+            </div>
         </div>
     );
 }
