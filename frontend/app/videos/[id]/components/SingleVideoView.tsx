@@ -112,59 +112,7 @@ export default function SingleVideoView({ videoId }: { videoId: string }) {
                     </div>
                 </div>
 
-                {/* Description & Metadata Box */}
-                <div className="bg-gray-100 rounded-xl p-4 mb-6 transition-colors">
-                    <div className="flex items-center gap-2 text-sm font-semibold text-gray-900 mb-3">
-                        <span>{formatViews(video.views)} weergaven</span>
-                        <span>•</span>
-                        <span>{formatDate(video.date)}</span>
-                    </div>
-                    
-                    {/* Learning Badges */}
-                    <div className="flex flex-wrap gap-2 mb-4">
-                        <span className="bg-blue-100 text-blue-800 text-xs px-2.5 py-1 rounded-md font-medium">
-                            Level: {video.level}
-                        </span>
-                        {video.dialect === 'fl' && (
-                            <span className="bg-amber-100 text-amber-800 text-xs px-2.5 py-1 rounded-md font-medium">
-                                Flemish
-                            </span>
-                        )}
-                        {video.tags && video.tags.map(tag => (
-                            <span key={tag} className="bg-gray-200 text-gray-700 text-xs px-2.5 py-1 rounded-md font-medium">
-                                #{tag}
-                            </span>
-                        ))}
-                    </div>
-
-                    <p className="text-[15px] text-gray-800 whitespace-pre-wrap leading-relaxed">
-                        {video.description}
-                    </p>
-                </div>
-
-                {/* Comments Section */}
-                <div className="mt-8">
-                    <h3 className="text-xl font-bold text-gray-900 mb-6">
-                        {video.comments.length} Reacties
-                    </h3>
-                    <div className="space-y-6">
-                        {video.comments.map((comment, index) => (
-                            <div key={index} className="flex gap-4">
-                                <div className="w-10 h-10 rounded-full bg-gray-200 flex-shrink-0 flex items-center justify-center text-gray-500">
-                                    <svg className="w-6 h-6" fill="currentColor" viewBox="0 0 20 20"><path fillRule="evenodd" d="M10 9a3 3 0 100-6 3 3 0 000 6zm-7 9a7 7 0 1114 0H3z" clipRule="evenodd"></path></svg>
-                                </div>
-                                <div className="flex flex-col">
-                                    <span className="text-sm font-semibold text-gray-900 mb-1">
-                                        Gebruiker {index + 1}
-                                    </span>
-                                    <p className="text-[15px] text-gray-800">
-                                        {comment}
-                                    </p>
-                                </div>
-                            </div>
-                        ))}
-                    </div>
-                </div>
+                
             </div>
         </div>
     );
