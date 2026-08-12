@@ -13,8 +13,9 @@ import (
 func GetVideos(w http.ResponseWriter, r *http.Request) {
 	// 1. Simulate DB
 	storedVideos := []StoredVideo{
-		{ID: "_8JdMybVG7U", Level: "A1", Dialect: "nl", Tags: []string{"Dutch", "Hotel"}},
-		{ID: "zJS5GquVyDc", Level: "B1", Dialect: "fl", Tags: []string{"Flemish", "Grammar"}},
+		{ID: "ZjxhGCbznis", Level: "B1", Dialect: "nl", Tags: []string{"Conversation"}},
+		{ID: "aU-BqBL7tZs", Level: "A2", Dialect: "fl", Tags: []string{"Comprehension"}},
+		{ID: "TL7oWQ97h58", Level: "A1", Dialect: "nl", Tags: []string{"Comprehension"}},
 	}
 	// 2. Prepare IDs for YouTube API
 	var ids []string
