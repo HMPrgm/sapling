@@ -56,7 +56,7 @@ export default function SingleVideoView({ videoId }: { videoId: string }) {
 
     if (isLoading) {
         return (
-            <div className="flex items-center justify-center min-h-[50vh] text-gray-500">
+            <div className="flex items-center justify-center min-h-[50vh] text-gray-500 dark:text-gray-400">
                 Video loading...
             </div>
         );
@@ -64,7 +64,7 @@ export default function SingleVideoView({ videoId }: { videoId: string }) {
 
     if (!video) {
         return (
-            <div className="flex items-center justify-center min-h-[50vh] text-red-500">
+            <div className="flex items-center justify-center min-h-[50vh] text-red-500 dark:text-red-400">
                 Video not found.
             </div>
         );
@@ -75,23 +75,23 @@ export default function SingleVideoView({ videoId }: { videoId: string }) {
             {/* Main Video & Details Section */}
             <div className="flex-1 w-full">
                 {/* Player Container */}
-                <div className="rounded-xl overflow-hidden bg-black mb-4 shadow-lg border border-gray-200">
+                <div className="rounded-xl overflow-hidden bg-black mb-4 shadow-lg border border-gray-200 dark:border-zinc-800">
                     <VideoPlayer videoUrl={video.url} />
                 </div>
 
                 {/* Title */}
-                <h1 className="text-xl md:text-2xl font-bold text-gray-900 mb-3">
+                <h1 className="text-xl md:text-2xl font-bold text-gray-900 dark:text-white mb-3">
                     {video.title}
                 </h1>
 
                 {/* Channel & Action Row */}
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-4">
                     <div className="flex items-center gap-3">
-                        <div className="w-10 h-10 rounded-full bg-gray-200 flex-shrink-0 flex items-center justify-center text-gray-600 font-bold uppercase text-lg">
+                        <div className="w-10 h-10 rounded-full bg-gray-200 dark:bg-zinc-700 flex-shrink-0 flex items-center justify-center text-gray-600 dark:text-gray-200 font-bold uppercase text-lg">
                             {video.channel.substring(0, 2)}
                         </div>
                         <div>
-                            <h3 className="font-semibold text-gray-900 text-[15px]">
+                            <h3 className="font-semibold text-gray-900 dark:text-white text-[15px]">
                                 {video.channel}
                             </h3>
                         </div>

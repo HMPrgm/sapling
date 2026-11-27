@@ -33,11 +33,11 @@ func setupRoutes() {
 }
 
 func setupEnv() {
-	err := godotenv.Load()
-	if err != nil {
-		log.Fatal("Error loading .env file")
+	if err := godotenv.Load(); err != nil {
+		if os.Getenv("YOUTUBE_API_KEY") == "" {
+			log.Println("Warning: no .env file found and YOUTUBE_API_KEY is not set in environment")
+		}
 	}
-
 }
 
 func main() {
@@ -45,6 +45,9 @@ func main() {
 	setupEnv()
 
 	port := os.Getenv("PORT")
+	if port == "" {
+		port = "8080"
+	}
 
 	log.Println("Starting server on :" + port)
 	if err := http.ListenAndServe(":"+port, nil); err != nil {

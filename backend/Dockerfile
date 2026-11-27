@@ -1,23 +1,22 @@
-# Use an official Go runtime as a parent image
-FROM golang:1.18-alpine
+# syntax=docker/dockerfile:1
+FROM golang:1.26-alpine AS builder
 
-# Set the working directory in the container
 WORKDIR /app
 
-# Copy the go.mod and go.sum files to the container
-COPY go.* ./
-
-# Download all dependencies. Dependencies will be cached if the go.mod and go.sum files are not changed
+COPY go.mod go.sum ./
 RUN go mod download
 
-# Copy the rest of the application code to the container
 COPY . .
+RUN CGO_ENABLED=0 GOOS=linux go build -o /app/server ./cmd/server
 
-# Build the Go application
-RUN go build -o ./out/dist ./cmd/server
+FROM alpine:3.21
 
-# Expose port 8080 to the outside world
+RUN apk add --no-cache ca-certificates
+
+WORKDIR /app
+COPY --from=builder /app/server ./server
+
+ENV PORT=8080
 EXPOSE 8080
 
-# Command to run the application
-CMD ["./out/dist"]
+CMD ["./server"]
