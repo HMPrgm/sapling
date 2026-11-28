@@ -1,12 +1,17 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"log"
 	"net/http"
 	"os"
+	"sapling/internal/auth"
 	"sapling/internal/handlers"
+	"sapling/internal/store"
+	"time"
 
+	"cloud.google.com/go/firestore"
 	"github.com/joho/godotenv"
 )
 
@@ -15,21 +20,24 @@ type Message struct {
 }
 
 func helloHandler(w http.ResponseWriter, r *http.Request) {
-	// Set the content type to application/json
 	w.Header().Set("Content-Type", "application/json")
-
-	// Create a message
 	message := Message{Text: "Hello from the Go backend!"}
-
-	// Encode the message as JSON and write it to the response
-	json.NewEncoder(w).Encode(message)
+	_ = json.NewEncoder(w).Encode(message)
 }
 
-func setupRoutes() {
-	http.HandleFunc("/api/videos", handlers.GetVideos)
-	http.HandleFunc("/api/videos/{id}", handlers.GetVideoByID)
+func setupRoutes(mux *http.ServeMux, videoHandler *handlers.VideoHandler, authHandler *handlers.AuthHandler) {
+	mux.HandleFunc("GET /api/videos", videoHandler.GetVideos)
+	mux.HandleFunc("POST /api/videos", videoHandler.AddVideo)
+	mux.HandleFunc("GET /api/videos/{id}", videoHandler.GetVideoByID)
 
-	http.HandleFunc("/api/hello", helloHandler)
+	mux.HandleFunc("POST /api/auth/register", authHandler.Register)
+	mux.HandleFunc("POST /api/auth/login", authHandler.Login)
+	mux.HandleFunc("POST /api/auth/logout", authHandler.Logout)
+	mux.HandleFunc("GET /api/auth/me", authHandler.Me)
+	mux.HandleFunc("GET /api/auth/google/login", authHandler.GoogleLogin)
+	mux.HandleFunc("GET /api/auth/google/callback", authHandler.GoogleCallback)
+
+	mux.HandleFunc("GET /api/hello", helloHandler)
 }
 
 func setupEnv() {
@@ -40,9 +48,54 @@ func setupEnv() {
 	}
 }
 
+func initFirestore(ctx context.Context) (*firestore.Client, error) {
+	projectID := os.Getenv("GOOGLE_CLOUD_PROJECT")
+	if projectID == "" {
+		if os.Getenv("FIRESTORE_EMULATOR_HOST") != "" {
+			projectID = "sapling-local"
+		} else {
+			projectID = firestore.DetectProjectID
+		}
+	}
+	return firestore.NewClient(ctx, projectID)
+}
+
 func main() {
-	setupRoutes()
 	setupEnv()
+
+	ctx := context.Background()
+	fsClient, err := initFirestore(ctx)
+	if err != nil {
+		log.Fatalf("Failed to initialize Firestore client: %v", err)
+	}
+	defer fsClient.Close()
+
+	videoStore := store.NewFirestoreVideoStore(fsClient)
+	ytClient := handlers.NewYouTubeClient(os.Getenv("YOUTUBE_API_KEY"))
+	videoHandler := handlers.NewVideoHandler(videoStore, ytClient)
+
+	userStore := store.NewFirestoreUserStore(fsClient)
+	sessionManager := auth.NewSessionManager(os.Getenv("SESSION_SECRET"))
+	googleOAuth := handlers.NewGoogleOAuthClient(
+		os.Getenv("GOOGLE_CLIENT_ID"),
+		os.Getenv("GOOGLE_CLIENT_SECRET"),
+	)
+	authHandler := handlers.NewAuthHandler(
+		userStore,
+		sessionManager,
+		googleOAuth,
+		os.Getenv("APP_BASE_URL"),
+		os.Getenv("GOOGLE_REDIRECT_URL"),
+	)
+
+	seedCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	if err := handlers.SeedDefaultsIfEmpty(seedCtx, videoHandler); err != nil {
+		log.Printf("Warning: failed to seed starter videos: %v", err)
+	}
+
+	mux := http.NewServeMux()
+	setupRoutes(mux, videoHandler, authHandler)
 
 	port := os.Getenv("PORT")
 	if port == "" {
@@ -50,7 +103,7 @@ func main() {
 	}
 
 	log.Println("Starting server on :" + port)
-	if err := http.ListenAndServe(":"+port, nil); err != nil {
+	if err := http.ListenAndServe(":"+port, mux); err != nil {
 		log.Fatal(err)
 	}
 }
