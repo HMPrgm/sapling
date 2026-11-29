@@ -1,7 +1,6 @@
 package handlers
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -107,90 +106,7 @@ func (g *mockGoogleOAuth) ExchangeAndVerify(_ context.Context, redirectURL, code
 	return g.info, nil
 }
 
-func TestEmailRegisterLoginMeLogout(t *testing.T) {
-	userStore := newMemoryUserStore()
-	sessions := auth.NewSessionManager("test-secret-key-for-unit-tests")
-	h := NewAuthHandler(userStore, sessions, &mockGoogleOAuth{}, "", "")
-
-	// 1. Register
-	regReq := httptest.NewRequest(http.MethodPost, "/api/auth/register", bytes.NewBufferString(`{"name":"Henry","email":"Henry@Example.com","password":"supersecret1"}`))
-	regRec := httptest.NewRecorder()
-	h.Register(regRec, regReq)
-
-	if regRec.Code != http.StatusCreated {
-		t.Fatalf("expected 201, got %d: %s", regRec.Code, regRec.Body.String())
-	}
-	var sessionCookie *http.Cookie
-	for _, c := range regRec.Result().Cookies() {
-		if c.Name == auth.SessionCookieName {
-			sessionCookie = c
-		}
-	}
-	if sessionCookie == nil || sessionCookie.Value == "" {
-		t.Fatalf("expected session cookie after registration")
-	}
-
-	// 2. Duplicate email -> 409
-	dupReq := httptest.NewRequest(http.MethodPost, "/api/auth/register", bytes.NewBufferString(`{"name":"Other","email":"henry@example.com","password":"supersecret1"}`))
-	dupRec := httptest.NewRecorder()
-	h.Register(dupRec, dupReq)
-	if dupRec.Code != http.StatusConflict {
-		t.Fatalf("expected 409 on duplicate email, got %d", dupRec.Code)
-	}
-
-	// 3. /api/auth/me with session cookie
-	meReq := httptest.NewRequest(http.MethodGet, "/api/auth/me", nil)
-	meReq.AddCookie(sessionCookie)
-	meRec := httptest.NewRecorder()
-	h.Me(meRec, meReq)
-	if meRec.Code != http.StatusOK {
-		t.Fatalf("expected 200 on /me, got %d: %s", meRec.Code, meRec.Body.String())
-	}
-	var mePayload struct {
-		User models.User `json:"user"`
-	}
-	if err := json.NewDecoder(meRec.Body).Decode(&mePayload); err != nil {
-		t.Fatalf("decode /me: %v", err)
-	}
-	if mePayload.User.Email != "henry@example.com" || mePayload.User.Provider != "local" {
-		t.Fatalf("unexpected /me user: %+v", mePayload.User)
-	}
-
-	// 4. Wrong password -> 401
-	badLogin := httptest.NewRequest(http.MethodPost, "/api/auth/login", bytes.NewBufferString(`{"email":"henry@example.com","password":"wrongpassword"}`))
-	badRec := httptest.NewRecorder()
-	h.Login(badRec, badLogin)
-	if badRec.Code != http.StatusUnauthorized {
-		t.Fatalf("expected 401 on wrong password, got %d", badRec.Code)
-	}
-
-	// 5. Valid login -> 200 + session cookie
-	goodLogin := httptest.NewRequest(http.MethodPost, "/api/auth/login", bytes.NewBufferString(`{"email":"henry@example.com","password":"supersecret1"}`))
-	goodRec := httptest.NewRecorder()
-	h.Login(goodRec, goodLogin)
-	if goodRec.Code != http.StatusOK {
-		t.Fatalf("expected 200 on valid login, got %d: %s", goodRec.Code, goodRec.Body.String())
-	}
-
-	// 6. Logout clears cookie
-	logoutReq := httptest.NewRequest(http.MethodPost, "/api/auth/logout", nil)
-	logoutRec := httptest.NewRecorder()
-	h.Logout(logoutRec, logoutReq)
-	if logoutRec.Code != http.StatusOK {
-		t.Fatalf("expected 200 on logout, got %d", logoutRec.Code)
-	}
-	var cleared bool
-	for _, c := range logoutRec.Result().Cookies() {
-		if c.Name == auth.SessionCookieName && c.MaxAge < 0 {
-			cleared = true
-		}
-	}
-	if !cleared {
-		t.Fatalf("expected session cookie cleared on logout")
-	}
-}
-
-func TestGoogleRegisterAndLoginFlow(t *testing.T) {
+func TestGoogleRegisterLoginMeAndLogout(t *testing.T) {
 	userStore := newMemoryUserStore()
 	sessions := auth.NewSessionManager("test-secret-key-for-unit-tests")
 	googleMock := &mockGoogleOAuth{
@@ -204,6 +120,14 @@ func TestGoogleRegisterAndLoginFlow(t *testing.T) {
 		},
 	}
 	h := NewAuthHandler(userStore, sessions, googleMock, "", "")
+
+	// Unauthenticated /me returns 401
+	unauthReq := httptest.NewRequest(http.MethodGet, "/api/auth/me", nil)
+	unauthRec := httptest.NewRecorder()
+	h.Me(unauthRec, unauthReq)
+	if unauthRec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 when unauthenticated, got %d", unauthRec.Code)
+	}
 
 	// 1. Initiate Google registration from frontend proxy host
 	initReq := httptest.NewRequest(http.MethodGet, "/api/auth/google/login?intent=register&next=/videos/ZjxhGCbznis", nil)
@@ -285,5 +209,37 @@ func TestGoogleRegisterAndLoginFlow(t *testing.T) {
 	updatedUser, err := userStore.GetUserByGoogleID(context.Background(), "google-sub-123")
 	if err != nil || updatedUser.ID != firstID || updatedUser.Name != "Updated Name" {
 		t.Fatalf("expected reused Google user %q with updated name, got %+v (err=%v)", firstID, updatedUser, err)
+	}
+
+	// 5. Logout clears session cookie
+	logoutReq := httptest.NewRequest(http.MethodPost, "/api/auth/logout", nil)
+	logoutRec := httptest.NewRecorder()
+	h.Logout(logoutRec, logoutReq)
+	if logoutRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on logout, got %d", logoutRec.Code)
+	}
+	var cleared bool
+	for _, c := range logoutRec.Result().Cookies() {
+		if c.Name == auth.SessionCookieName && c.MaxAge < 0 {
+			cleared = true
+		}
+	}
+	if !cleared {
+		t.Fatalf("expected session cookie cleared on logout")
+	}
+}
+
+func TestGoogleCallbackRejectsInvalidState(t *testing.T) {
+	userStore := newMemoryUserStore()
+	sessions := auth.NewSessionManager("test-secret-key-for-unit-tests")
+	googleMock := &mockGoogleOAuth{configured: true}
+	h := NewAuthHandler(userStore, sessions, googleMock, "", "")
+
+	cbReq := httptest.NewRequest(http.MethodGet, "/api/auth/google/callback?code=abc&state=tampered", nil)
+	cbRec := httptest.NewRecorder()
+	h.GoogleCallback(cbRec, cbReq)
+
+	if cbRec.Code != http.StatusFound || cbRec.Header().Get("Location") != "/login?error=invalid_oauth_state" {
+		t.Fatalf("expected redirect to invalid_oauth_state, got %d %q", cbRec.Code, cbRec.Header().Get("Location"))
 	}
 }

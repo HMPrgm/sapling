@@ -2,12 +2,10 @@ package handlers
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
 	"net/http"
-	"net/mail"
 	"net/url"
 	"sapling/internal/auth"
 	"sapling/internal/models"
@@ -15,7 +13,6 @@ import (
 	"strings"
 	"time"
 
-	"golang.org/x/crypto/bcrypt"
 	"golang.org/x/oauth2"
 	"golang.org/x/oauth2/google"
 	"google.golang.org/api/idtoken"
@@ -24,7 +21,6 @@ import (
 const (
 	oauthStateCookieName = "sapling_oauth_state"
 	oauthNextCookieName  = "sapling_oauth_next"
-	minPasswordLength    = 8
 )
 
 // GoogleUserInfo holds verified identity claims returned by Google OAuth.
@@ -106,7 +102,7 @@ func (g *defaultGoogleOAuthClient) ExchangeAndVerify(ctx context.Context, redire
 	}, nil
 }
 
-// AuthHandler serves registration, email/password login, Google OAuth, and session endpoints.
+// AuthHandler serves Google OAuth registration/login and session endpoints.
 type AuthHandler struct {
 	Users             store.UserStore
 	Sessions          *auth.SessionManager
@@ -130,133 +126,6 @@ func NewAuthHandler(
 		AppBaseURL:        strings.TrimRight(strings.TrimSpace(appBaseURL), "/"),
 		GoogleRedirectURL: strings.TrimSpace(googleRedirectURL),
 	}
-}
-
-type registerRequest struct {
-	Name     string `json:"name"`
-	Email    string `json:"email"`
-	Password string `json:"password"`
-}
-
-type loginRequest struct {
-	Email    string `json:"email"`
-	Password string `json:"password"`
-}
-
-// Register creates a new local user account, sets a session cookie, and returns the user.
-func (h *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
-	var req registerRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Invalid JSON body"})
-		return
-	}
-
-	name := strings.TrimSpace(req.Name)
-	if name == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Name is required"})
-		return
-	}
-
-	email, err := normalizeEmail(req.Email)
-	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "A valid email address is required"})
-		return
-	}
-
-	if len(req.Password) < minPasswordLength {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": fmt.Sprintf("Password must be at least %d characters", minPasswordLength)})
-		return
-	}
-
-	ctx := r.Context()
-	if _, err := h.Users.GetUserByEmail(ctx, email); err == nil {
-		writeJSON(w, http.StatusConflict, map[string]string{"error": "An account with this email already exists"})
-		return
-	} else if !errors.Is(err, store.ErrUserNotFound) {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "Failed to check existing user"})
-		return
-	}
-
-	hash, err := bcrypt.GenerateFromPassword([]byte(req.Password), bcrypt.DefaultCost)
-	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "Failed to hash password"})
-		return
-	}
-
-	userID, err := auth.GenerateRandomHex(16)
-	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "Failed to generate user ID"})
-		return
-	}
-
-	now := time.Now().UTC()
-	user := models.User{
-		ID:           userID,
-		Email:        email,
-		Name:         name,
-		Provider:     "local",
-		PasswordHash: string(hash),
-		CreatedAt:    now,
-		UpdatedAt:    now,
-	}
-
-	if err := h.Users.CreateUser(ctx, user); err != nil {
-		if errors.Is(err, store.ErrUserExists) {
-			writeJSON(w, http.StatusConflict, map[string]string{"error": "An account with this email already exists"})
-			return
-		}
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "Failed to create account"})
-		return
-	}
-
-	if err := h.Sessions.SetCookie(w, r, user.ID); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "Failed to create session"})
-		return
-	}
-
-	writeJSON(w, http.StatusCreated, map[string]any{"user": user})
-}
-
-// Login authenticates an email/password account and sets a signed session cookie.
-func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
-	var req loginRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Invalid JSON body"})
-		return
-	}
-
-	email, err := normalizeEmail(req.Email)
-	if err != nil || req.Password == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Email and password are required"})
-		return
-	}
-
-	user, err := h.Users.GetUserByEmail(r.Context(), email)
-	if err != nil {
-		if errors.Is(err, store.ErrUserNotFound) {
-			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "Invalid email or password"})
-			return
-		}
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "Failed to look up account"})
-		return
-	}
-
-	if user.PasswordHash == "" {
-		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "This account uses Google Sign-In. Please continue with Google."})
-		return
-	}
-
-	if err := bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(req.Password)); err != nil {
-		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "Invalid email or password"})
-		return
-	}
-
-	if err := h.Sessions.SetCookie(w, r, user.ID); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "Failed to create session"})
-		return
-	}
-
-	writeJSON(w, http.StatusOK, map[string]any{"user": user})
 }
 
 // Logout clears the session cookie.
@@ -376,10 +245,6 @@ func (h *AuthHandler) GoogleCallback(w http.ResponseWriter, r *http.Request) {
 
 	user, err := h.findOrCreateGoogleUser(r.Context(), info)
 	if err != nil {
-		if errors.Is(err, store.ErrUserExists) {
-			http.Redirect(w, r, "/login?error=use_password", http.StatusFound)
-			return
-		}
 		log.Printf("Failed to persist Google user: %v", err)
 		http.Redirect(w, r, "/login?error=google_oauth_failed", http.StatusFound)
 		return
@@ -397,7 +262,7 @@ func (h *AuthHandler) findOrCreateGoogleUser(ctx context.Context, info *GoogleUs
 	now := time.Now().UTC()
 	user, err := h.Users.GetUserByGoogleID(ctx, info.Subject)
 	if err == nil {
-		if user.Name != info.Name && info.Name != "" {
+		if info.Name != "" {
 			user.Name = info.Name
 		}
 		if info.Picture != "" {
@@ -415,11 +280,8 @@ func (h *AuthHandler) findOrCreateGoogleUser(ctx context.Context, info *GoogleUs
 
 	existingByEmail, err := h.Users.GetUserByEmail(ctx, info.Email)
 	if err == nil {
-		// Prevent a pre-registered unverified local password account from being merged silently.
-		if existingByEmail.GoogleID == "" && existingByEmail.PasswordHash != "" {
-			return nil, store.ErrUserExists
-		}
 		existingByEmail.GoogleID = info.Subject
+		existingByEmail.Provider = "google"
 		if info.Name != "" {
 			existingByEmail.Name = info.Name
 		}
@@ -502,13 +364,4 @@ func sanitizeNextPath(raw string) string {
 		return "/"
 	}
 	return trimmed
-}
-
-func normalizeEmail(raw string) (string, error) {
-	trimmed := strings.TrimSpace(raw)
-	addr, err := mail.ParseAddress(trimmed)
-	if err != nil || addr.Address != trimmed {
-		return "", errors.New("invalid email")
-	}
-	return strings.ToLower(addr.Address), nil
 }

@@ -30,8 +30,6 @@ func setupRoutes(mux *http.ServeMux, videoHandler *handlers.VideoHandler, authHa
 	mux.HandleFunc("POST /api/videos", videoHandler.AddVideo)
 	mux.HandleFunc("GET /api/videos/{id}", videoHandler.GetVideoByID)
 
-	mux.HandleFunc("POST /api/auth/register", authHandler.Register)
-	mux.HandleFunc("POST /api/auth/login", authHandler.Login)
 	mux.HandleFunc("POST /api/auth/logout", authHandler.Logout)
 	mux.HandleFunc("GET /api/auth/me", authHandler.Me)
 	mux.HandleFunc("GET /api/auth/google/login", authHandler.GoogleLogin)
