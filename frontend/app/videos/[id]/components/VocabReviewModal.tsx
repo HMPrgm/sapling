@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import VideoBadges from '../../../components/VideoBadges';
+import VocabExportMenu from '../../../components/VocabExportMenu';
 import { Video } from '../../../lib/videos';
 import { VocabItem, formatTimestamp } from '../../../lib/vocab';
 
@@ -67,7 +68,6 @@ function VocabReviewDialogContent({
   const [isAddingToDeck, setIsAddingToDeck] = useState(false);
   const [statusMessage, setStatusMessage] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
-  const [copied, setCopied] = useState(false);
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -149,22 +149,6 @@ function VocabReviewDialogContent({
     }
   };
 
-  const handleQuickCopy = async () => {
-    if (selectedNotes.length === 0) return;
-    const lines = selectedNotes.map((item) => {
-      const meaning = item.translation ? ` — ${item.translation}` : '';
-      const ctx = item.context ? ` (${item.context})` : '';
-      return `${item.term}${meaning}${ctx}`;
-    });
-    try {
-      await navigator.clipboard.writeText(lines.join('\n'));
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    } catch {
-      setErrorMessage('Could not copy to clipboard.');
-    }
-  };
-
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4"
@@ -174,7 +158,7 @@ function VocabReviewDialogContent({
       aria-labelledby="review-modal-title"
     >
       <div
-        className="w-full max-w-2xl max-h-[85vh] bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-800 rounded-2xl shadow-2xl flex flex-col overflow-hidden"
+        className="w-full max-w-2xl max-h-[85vh] bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-800 rounded-2xl shadow-2xl flex flex-col"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -353,14 +337,14 @@ function VocabReviewDialogContent({
           <div className="flex items-center gap-2 self-end sm:self-auto">
             {notes.length > 0 && (
               <>
-                <button
-                  type="button"
-                  disabled={selectedNotes.length === 0}
-                  onClick={() => void handleQuickCopy()}
-                  className="px-3.5 py-2 rounded-full border border-gray-300 dark:border-zinc-600 text-xs font-medium text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-zinc-800 disabled:opacity-50 transition-colors cursor-pointer"
-                >
-                  {copied ? 'Copied!' : 'Copy Selected'}
-                </button>
+                <VocabExportMenu
+                  items={selectedNotes}
+                  label="Export Selected"
+                  filenamePrefix={`sapling-${video.id}`}
+                  align="right"
+                  openDirection="up"
+                  onError={setErrorMessage}
+                />
                 {isAuthenticated && (
                   <button
                     type="button"

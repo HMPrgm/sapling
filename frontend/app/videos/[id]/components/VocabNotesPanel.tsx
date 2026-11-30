@@ -2,6 +2,7 @@
 
 import { FormEvent, useState } from 'react';
 import Link from 'next/link';
+import VocabExportMenu from '../../../components/VocabExportMenu';
 import { Video } from '../../../lib/videos';
 import { VocabItem, formatTimestamp } from '../../../lib/vocab';
 
@@ -381,16 +382,24 @@ export default function VocabNotesPanel({
         )}
       </div>
 
-      {/* Review CTA */}
+      {/* Review & Export Actions */}
       {notes.length > 0 && (
-        <div className="pt-3 mt-3 border-t border-gray-100 dark:border-zinc-800">
+        <div className="pt-3 mt-3 border-t border-gray-100 dark:border-zinc-800 flex items-center gap-2">
           <button
             type="button"
             onClick={onOpenReview}
-            className="w-full py-2 px-4 rounded-xl bg-gray-900 dark:bg-zinc-100 hover:bg-gray-800 dark:hover:bg-white text-white dark:text-zinc-900 text-xs font-semibold transition-colors cursor-pointer"
+            className="flex-1 py-2 px-4 rounded-xl bg-gray-900 dark:bg-zinc-100 hover:bg-gray-800 dark:hover:bg-white text-white dark:text-zinc-900 text-xs font-semibold transition-colors cursor-pointer"
           >
             Finish &amp; Review Vocab ({notes.length})
           </button>
+          <VocabExportMenu
+            items={notes}
+            label="Export"
+            filenamePrefix={`sapling-${video.id}`}
+            align="right"
+            openDirection="up"
+            onError={setLocalError}
+          />
         </div>
       )}
     </aside>
