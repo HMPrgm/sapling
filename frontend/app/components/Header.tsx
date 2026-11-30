@@ -102,7 +102,7 @@ export default function Header() {
                   onClick={() => setMenuOpen(false)}
                   className="block w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-zinc-700/60 transition-colors"
                 >
-                  Profile &amp; progress
+                  Profile
                 </Link>
                 <button
                   type="button"
