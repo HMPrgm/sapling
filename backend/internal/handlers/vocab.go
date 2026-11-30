@@ -335,9 +335,10 @@ func (h *VocabHandler) DeleteVocab(w http.ResponseWriter, r *http.Request) {
 }
 
 type exportVocabRequest struct {
-	Format   string             `json:"format"`
-	DeckName string             `json:"deckName"`
-	Items    []models.VocabItem `json:"items"`
+	Format     string             `json:"format"`
+	CardFormat string             `json:"cardFormat"`
+	DeckName   string             `json:"deckName"`
+	Items      []models.VocabItem `json:"items"`
 }
 
 // ExportVocab downloads the user's filtered vocabulary in CSV, TSV, Anki text, or Anki .apkg format.
@@ -353,6 +354,12 @@ func (h *VocabHandler) ExportVocab(w http.ResponseWriter, r *http.Request) {
 	}
 	if !isSupportedExportFormat(format) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "format must be 'csv', 'tsv', 'anki', or 'apkg'"})
+		return
+	}
+
+	cardFormat, validCardFormat := ParseAnkiCardFormat(r.URL.Query().Get("cardFormat"))
+	if !validCardFormat {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "cardFormat must be 'basic' or 'cloze'"})
 		return
 	}
 
@@ -386,7 +393,7 @@ func (h *VocabHandler) ExportVocab(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	writeVocabExport(w, format, r.URL.Query().Get("deckName"), items)
+	writeVocabExport(w, format, cardFormat, r.URL.Query().Get("deckName"), items)
 }
 
 // ExportVocabFromBody generates an export file directly from the submitted items (supports guests and selected subsets).
@@ -405,19 +412,26 @@ func (h *VocabHandler) ExportVocabFromBody(w http.ResponseWriter, r *http.Reques
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "format must be 'csv', 'tsv', 'anki', or 'apkg'"})
 		return
 	}
+
+	cardFormat, validCardFormat := ParseAnkiCardFormat(req.CardFormat)
+	if !validCardFormat {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "cardFormat must be 'basic' or 'cloze'"})
+		return
+	}
+
 	if len(req.Items) == 0 {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "items must not be empty"})
 		return
 	}
 
-	writeVocabExport(w, format, req.DeckName, req.Items)
+	writeVocabExport(w, format, cardFormat, req.DeckName, req.Items)
 }
 
 func isSupportedExportFormat(format string) bool {
 	return format == "csv" || format == "tsv" || format == "anki" || format == "apkg"
 }
 
-func writeVocabExport(w http.ResponseWriter, format, deckName string, items []models.VocabItem) {
+func writeVocabExport(w http.ResponseWriter, format string, cardFormat AnkiCardFormat, deckName string, items []models.VocabItem) {
 	var payload []byte
 	var contentType string
 	var filename string
@@ -433,13 +447,21 @@ func writeVocabExport(w http.ResponseWriter, format, deckName string, items []mo
 		contentType = "text/tab-separated-values; charset=utf-8"
 		filename = "sapling-vocab.tsv"
 	case "anki":
-		payload = formatAnkiVocab(items)
+		payload = formatAnkiVocab(items, cardFormat)
 		contentType = "text/plain; charset=utf-8"
-		filename = "sapling-anki.txt"
+		if cardFormat == AnkiCardFormatCloze {
+			filename = "sapling-anki-cloze.txt"
+		} else {
+			filename = "sapling-anki.txt"
+		}
 	case "apkg":
-		payload, err = BuildAnkiPackage(deckName, items, time.Now().UTC())
+		payload, err = BuildAnkiPackageWithFormat(deckName, items, cardFormat, time.Now().UTC())
 		contentType = "application/octet-stream"
-		filename = "sapling-vocab.apkg"
+		if cardFormat == AnkiCardFormatCloze {
+			filename = "sapling-vocab-cloze.apkg"
+		} else {
+			filename = "sapling-vocab.apkg"
+		}
 	}
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "Failed to format vocabulary export"})
@@ -498,13 +520,46 @@ func formatDelimitedVocab(items []models.VocabItem, comma rune) ([]byte, error) 
 	return buf.Bytes(), nil
 }
 
-func formatAnkiVocab(items []models.VocabItem) []byte {
+func formatAnkiVocab(items []models.VocabItem, cardFormat AnkiCardFormat) []byte {
 	var buf bytes.Buffer
 	buf.WriteString("#separator:tab\n")
 	buf.WriteString("#html:false\n")
-	buf.WriteString("#tags column:4\n")
+	if cardFormat == AnkiCardFormatCloze {
+		buf.WriteString("#notetype:Cloze\n")
+		buf.WriteString("#tags column:3\n")
+	} else {
+		buf.WriteString("#tags column:4\n")
+	}
 
 	for _, item := range items {
+		source := sanitizeAnkiField(item.VideoTitle)
+		if source == "" {
+			source = sanitizeAnkiField(item.VideoID)
+		}
+		if item.TimestampSec > 0 || source != "" {
+			source = strings.TrimSpace(fmt.Sprintf("%s @ %s", source, formatTimestamp(item.TimestampSec)))
+		}
+		tags := buildAnkiTags(item)
+
+		if cardFormat == AnkiCardFormatCloze {
+			text := BuildClozeText(
+				sanitizeAnkiField(item.Term),
+				sanitizeAnkiField(item.Context),
+				sanitizeAnkiField(item.Translation),
+			)
+			translation := sanitizeAnkiField(item.Translation)
+			backExtra := translation
+			if source != "" {
+				if backExtra != "" {
+					backExtra = backExtra + " — " + source
+				} else {
+					backExtra = source
+				}
+			}
+			buf.WriteString(fmt.Sprintf("%s\t%s\t%s\n", text, backExtra, tags))
+			continue
+		}
+
 		front := sanitizeAnkiField(item.Term)
 		back := sanitizeAnkiField(item.Translation)
 		if ctx := sanitizeAnkiField(item.Context); ctx != "" {
@@ -514,16 +569,6 @@ func formatAnkiVocab(items []models.VocabItem) []byte {
 				back = ctx
 			}
 		}
-
-		source := sanitizeAnkiField(item.VideoTitle)
-		if source == "" {
-			source = sanitizeAnkiField(item.VideoID)
-		}
-		if item.TimestampSec > 0 || source != "" {
-			source = strings.TrimSpace(fmt.Sprintf("%s @ %s", source, formatTimestamp(item.TimestampSec)))
-		}
-
-		tags := buildAnkiTags(item)
 		buf.WriteString(fmt.Sprintf("%s\t%s\t%s\t%s\n", front, back, source, tags))
 	}
 

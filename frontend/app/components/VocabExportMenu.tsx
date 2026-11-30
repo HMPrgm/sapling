@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { VocabItem } from '../lib/vocab';
 import {
+  AnkiCardFormat,
   downloadAnkiPackage,
   downloadTextFile,
   formatAnkiVocab,
@@ -32,6 +33,7 @@ export default function VocabExportMenu({
 }: VocabExportMenuProps) {
   const [isOpen, setIsOpen] = useState(false);
   const [feedback, setFeedback] = useState('');
+  const [ankiCardFormat, setAnkiCardFormat] = useState<AnkiCardFormat>('basic');
   const containerRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -79,16 +81,17 @@ export default function VocabExportMenu({
       );
       showFeedback('TSV downloaded');
     } else if (format === 'anki') {
+      const suffix = ankiCardFormat === 'cloze' ? '-cloze' : '';
       downloadTextFile(
-        formatAnkiVocab(items),
-        `${filenamePrefix}-anki.txt`,
+        formatAnkiVocab(items, ankiCardFormat),
+        `${filenamePrefix}-anki${suffix}.txt`,
         'text/plain;charset=utf-8'
       );
-      showFeedback('Anki .txt downloaded');
+      showFeedback(ankiCardFormat === 'cloze' ? 'Anki Cloze .txt downloaded' : 'Anki .txt downloaded');
     } else {
       try {
-        await downloadAnkiPackage(items, filenamePrefix);
-        showFeedback('Anki .apkg downloaded');
+        await downloadAnkiPackage(items, filenamePrefix, 'Sapling', ankiCardFormat);
+        showFeedback(ankiCardFormat === 'cloze' ? 'Anki Cloze .apkg downloaded' : 'Anki .apkg downloaded');
       } catch {
         onError?.('Could not generate Anki .apkg package.');
       }
@@ -119,7 +122,7 @@ export default function VocabExportMenu({
       {isOpen && (
         <div
           role="menu"
-          className={`absolute ${positionClass} w-56 rounded-xl bg-white dark:bg-zinc-800 border border-gray-200 dark:border-zinc-700 shadow-xl py-1.5 z-50 text-xs`}
+          className={`absolute ${positionClass} w-64 rounded-xl bg-white dark:bg-zinc-800 border border-gray-200 dark:border-zinc-700 shadow-xl py-1.5 z-50 text-xs`}
         >
           <button
             type="button"
@@ -154,13 +157,56 @@ export default function VocabExportMenu({
           >
             Download TSV (.tsv)
           </button>
+          <div className="my-1 border-t border-gray-100 dark:border-zinc-700" />
+          <div className="px-3.5 py-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-medium text-gray-500 dark:text-gray-400">
+                Anki card format
+              </span>
+              <div
+                role="group"
+                aria-label="Anki card format"
+                className="inline-flex rounded-lg bg-gray-100 dark:bg-zinc-900 p-0.5"
+              >
+                <button
+                  type="button"
+                  onClick={() => setAnkiCardFormat('basic')}
+                  aria-pressed={ankiCardFormat === 'basic'}
+                  className={`px-2 py-0.5 rounded-md text-[11px] font-medium transition-colors cursor-pointer ${
+                    ankiCardFormat === 'basic'
+                      ? 'bg-white dark:bg-zinc-700 text-gray-900 dark:text-white shadow-xs'
+                      : 'text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200'
+                  }`}
+                >
+                  Basic
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAnkiCardFormat('cloze')}
+                  aria-pressed={ankiCardFormat === 'cloze'}
+                  className={`px-2 py-0.5 rounded-md text-[11px] font-medium transition-colors cursor-pointer ${
+                    ankiCardFormat === 'cloze'
+                      ? 'bg-white dark:bg-zinc-700 text-green-700 dark:text-green-400 shadow-xs'
+                      : 'text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200'
+                  }`}
+                >
+                  Cloze
+                </button>
+              </div>
+            </div>
+            {ankiCardFormat === 'cloze' && (
+              <p className="mt-1 text-[10px] leading-tight text-gray-400 dark:text-gray-500">
+                Clozes each word in its sentence (&#123;&#123;c1::word&#125;&#125;).
+              </p>
+            )}
+          </div>
           <button
             type="button"
             role="menuitem"
             onClick={() => void handleDownload('anki')}
             className="w-full text-left px-3.5 py-2 font-medium text-green-700 dark:text-green-400 hover:bg-gray-50 dark:hover:bg-zinc-700/60 cursor-pointer"
           >
-            Download Anki cards (.txt)
+            {ankiCardFormat === 'cloze' ? 'Download Anki Cloze (.txt)' : 'Download Anki cards (.txt)'}
           </button>
           <button
             type="button"
@@ -168,7 +214,7 @@ export default function VocabExportMenu({
             onClick={() => void handleDownload('apkg')}
             className="w-full text-left px-3.5 py-2 font-semibold text-green-700 dark:text-green-400 hover:bg-gray-50 dark:hover:bg-zinc-700/60 cursor-pointer"
           >
-            Download Anki package (.apkg)
+            {ankiCardFormat === 'cloze' ? 'Download Anki Cloze (.apkg)' : 'Download Anki package (.apkg)'}
           </button>
         </div>
       )}

@@ -93,23 +93,87 @@ function buildAnkiTags(item: VocabItem): string {
   return tags.join(' ');
 }
 
-export function formatAnkiVocab(items: VocabItem[]): string {
-  const lines = ['#separator:tab', '#html:false', '#tags column:4'];
+export type AnkiCardFormat = 'basic' | 'cloze';
+
+const WORD_CHAR_REGEX = /[\p{L}\p{N}]/u;
+
+function hasWordBoundaries(text: string, start: number, end: number): boolean {
+  if (start > 0 && WORD_CHAR_REGEX.test(text[start - 1])) {
+    return false;
+  }
+  if (end < text.length && WORD_CHAR_REGEX.test(text[end])) {
+    return false;
+  }
+  return true;
+}
+
+export function buildAnkiClozeText(
+  term: string,
+  context?: string,
+  translation?: string
+): string {
+  const trimmedTerm = term.trim();
+  const trimmedCtx = (context || '').trim();
+  const trimmedTranslation = (translation || '').trim();
+
+  if (!trimmedTerm) return trimmedCtx;
+  if (!trimmedCtx) {
+    return trimmedTranslation
+      ? `{{c1::${trimmedTerm}}} (${trimmedTranslation})`
+      : `{{c1::${trimmedTerm}}}`;
+  }
+
+  const escaped = trimmedTerm.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const matches = Array.from(trimmedCtx.matchAll(new RegExp(escaped, 'gi')));
+  const chosen =
+    matches.find((m) => {
+      const idx = m.index ?? -1;
+      return idx >= 0 && hasWordBoundaries(trimmedCtx, idx, idx + m[0].length);
+    }) ?? matches[0];
+
+  if (chosen && chosen.index !== undefined) {
+    const start = chosen.index;
+    const end = start + chosen[0].length;
+    return `${trimmedCtx.slice(0, start)}{{c1::${trimmedCtx.slice(start, end)}}}${trimmedCtx.slice(end)}`;
+  }
+
+  return `${trimmedCtx} ({{c1::${trimmedTerm}}})`;
+}
+
+export function formatAnkiVocab(
+  items: VocabItem[],
+  cardFormat: AnkiCardFormat = 'basic'
+): string {
+  const lines =
+    cardFormat === 'cloze'
+      ? ['#separator:tab', '#html:false', '#notetype:Cloze', '#tags column:3']
+      : ['#separator:tab', '#html:false', '#tags column:4'];
 
   for (const item of items) {
-    const front = sanitizeSingleLine(item.term);
+    const videoLabel = sanitizeSingleLine(item.videoTitle || item.videoId);
+    const source = videoLabel
+      ? `${videoLabel} @ ${formatTimestamp(item.timestampSec)}`
+      : formatTimestamp(item.timestampSec);
     const translation = sanitizeSingleLine(item.translation);
+
+    if (cardFormat === 'cloze') {
+      const text = buildAnkiClozeText(
+        sanitizeSingleLine(item.term),
+        sanitizeSingleLine(item.context),
+        translation
+      );
+      const backExtra = [translation, source].filter(Boolean).join(' — ');
+      lines.push(`${text}\t${backExtra}\t${buildAnkiTags(item)}`);
+      continue;
+    }
+
+    const front = sanitizeSingleLine(item.term);
     const context = sanitizeSingleLine(item.context);
     const back = context
       ? translation
         ? `${translation} — ${context}`
         : context
       : translation;
-
-    const videoLabel = sanitizeSingleLine(item.videoTitle || item.videoId);
-    const source = videoLabel
-      ? `${videoLabel} @ ${formatTimestamp(item.timestampSec)}`
-      : formatTimestamp(item.timestampSec);
 
     lines.push(`${front}\t${back}\t${source}\t${buildAnkiTags(item)}`);
   }
@@ -135,7 +199,8 @@ export function downloadTextFile(content: string, filename: string, mimeType: st
 export async function downloadAnkiPackage(
   items: VocabItem[],
   filenamePrefix = 'sapling-vocab',
-  deckName = 'Sapling'
+  deckName = 'Sapling',
+  cardFormat: AnkiCardFormat = 'basic'
 ): Promise<void> {
   const response = await fetch('/api/vocab/export', {
     method: 'POST',
@@ -143,6 +208,7 @@ export async function downloadAnkiPackage(
     credentials: 'include',
     body: JSON.stringify({
       format: 'apkg',
+      cardFormat,
       deckName,
       items,
     }),
@@ -151,5 +217,6 @@ export async function downloadAnkiPackage(
     throw new Error('Failed to generate Anki .apkg package');
   }
   const blob = await response.blob();
-  downloadBlobFile(blob, `${filenamePrefix}.apkg`);
+  const suffix = cardFormat === 'cloze' ? '-cloze' : '';
+  downloadBlobFile(blob, `${filenamePrefix}${suffix}.apkg`);
 }

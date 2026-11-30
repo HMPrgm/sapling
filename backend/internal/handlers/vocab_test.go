@@ -344,6 +344,22 @@ func TestVocabExportFormats(t *testing.T) {
 		t.Fatalf("unexpected Anki row in %q", ankiBody)
 	}
 
+	// Anki Cloze (.txt)
+	ankiClozeReq := httptest.NewRequest(http.MethodGet, "/api/vocab/export?format=anki&cardFormat=cloze", nil)
+	ankiClozeReq.AddCookie(cookie)
+	ankiClozeRec := httptest.NewRecorder()
+	mux.ServeHTTP(ankiClozeRec, ankiClozeReq)
+	if ankiClozeRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for Anki cloze, got %d", ankiClozeRec.Code)
+	}
+	ankiClozeBody := ankiClozeRec.Body.String()
+	if !strings.HasPrefix(ankiClozeBody, "#separator:tab\n#html:false\n#notetype:Cloze\n#tags column:3\n") {
+		t.Fatalf("missing Anki Cloze headers in %q", ankiClozeBody)
+	}
+	if !strings.Contains(ankiClozeBody, "Koffie, {{c1::alstublieft}}\tplease — Street, Interview @ 1:35\tsapling dutch B1\n") {
+		t.Fatalf("unexpected Anki Cloze row in %q", ankiClozeBody)
+	}
+
 	// Invalid format
 	badReq := httptest.NewRequest(http.MethodGet, "/api/vocab/export?format=xml", nil)
 	badReq.AddCookie(cookie)
@@ -351,6 +367,15 @@ func TestVocabExportFormats(t *testing.T) {
 	mux.ServeHTTP(badRec, badReq)
 	if badRec.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 for invalid export format, got %d", badRec.Code)
+	}
+
+	// Invalid cardFormat
+	badCardReq := httptest.NewRequest(http.MethodGet, "/api/vocab/export?format=anki&cardFormat=unknown", nil)
+	badCardReq.AddCookie(cookie)
+	badCardRec := httptest.NewRecorder()
+	mux.ServeHTTP(badCardRec, badCardReq)
+	if badCardRec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for invalid cardFormat, got %d", badCardRec.Code)
 	}
 
 	// GET .apkg
@@ -365,8 +390,8 @@ func TestVocabExportFormats(t *testing.T) {
 		t.Fatalf("expected ZIP signature PK in .apkg response")
 	}
 
-	// POST .apkg (works for guest / selected items)
-	postBody := `{"format":"apkg","deckName":"Custom Deck","items":[{"id":"x1","videoId":"ZjxhGCbznis","dialect":"nl","level":"B1","term":"fiets","translation":"bicycle","timestampSec":10}]}`
+	// POST .apkg Cloze (works for guest / selected items)
+	postBody := `{"format":"apkg","cardFormat":"cloze","deckName":"Custom Deck","items":[{"id":"x1","videoId":"ZjxhGCbznis","dialect":"nl","level":"B1","term":"fiets","translation":"bicycle","context":"Ik heb een fiets.","timestampSec":10}]}`
 	postReq := httptest.NewRequest(http.MethodPost, "/api/vocab/export", strings.NewReader(postBody))
 	postRec := httptest.NewRecorder()
 	mux.ServeHTTP(postRec, postReq)

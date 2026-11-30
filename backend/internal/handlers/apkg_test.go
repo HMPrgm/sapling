@@ -107,3 +107,153 @@ func TestBuildAnkiPackageProducesValidZipAndSQLite(t *testing.T) {
 		t.Fatalf("unexpected tags: %q", tags)
 	}
 }
+
+func TestBuildClozeText(t *testing.T) {
+	tests := []struct {
+		name        string
+		term        string
+		context     string
+		translation string
+		want        string
+	}{
+		{
+			name:        "exact match in sentence",
+			term:        "gezellig",
+			context:     "Het was heel gezellig.",
+			translation: "cozy",
+			want:        "Het was heel {{c1::gezellig}}.",
+		},
+		{
+			name:        "case-insensitive preserves original casing",
+			term:        "gezellig",
+			context:     "Gezellig, kom binnen!",
+			translation: "cozy",
+			want:        "{{c1::Gezellig}}, kom binnen!",
+		},
+		{
+			name:        "prefers whole-word match over substring inside another word",
+			term:        "een",
+			context:     "Ik heb geen auto maar een fiets.",
+			translation: "a",
+			want:        "Ik heb geen auto maar {{c1::een}} fiets.",
+		},
+		{
+			name:        "fallback when conjugated word not literally in sentence",
+			term:        "gaan",
+			context:     "Hij ging naar huis.",
+			translation: "to go",
+			want:        "Hij ging naar huis. ({{c1::gaan}})",
+		},
+		{
+			name:        "fallback when no sentence and has translation",
+			term:        "amai",
+			context:     "",
+			translation: "wow",
+			want:        "{{c1::amai}} (wow)",
+		},
+		{
+			name:        "fallback when no sentence and no translation",
+			term:        "amai",
+			context:     "",
+			translation: "",
+			want:        "{{c1::amai}}",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := BuildClozeText(tc.term, tc.context, tc.translation)
+			if got != tc.want {
+				t.Fatalf("BuildClozeText(%q, %q, %q) = %q, want %q", tc.term, tc.context, tc.translation, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestBuildAnkiPackageWithFormatCloze(t *testing.T) {
+	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+	items := []models.VocabItem{
+		{
+			ID:           "cloze-1",
+			VideoID:      "ZjxhGCbznis",
+			VideoTitle:   "Utrecht Walk",
+			Dialect:      "nl",
+			Level:        "A1",
+			Term:         "gezellig",
+			Translation:  "cozy",
+			Context:      "Gezellig, kom binnen!",
+			TimestampSec: 74,
+		},
+		{
+			ID:           "cloze-2",
+			VideoID:      "aU-BqBL7tZs",
+			VideoTitle:   "Flemish Cafe",
+			Dialect:      "fl",
+			Level:        "A2",
+			Term:         "amai",
+			Translation:  "wow",
+			TimestampSec: 15,
+		},
+	}
+
+	pkgBytes, err := BuildAnkiPackageWithFormat("Sapling Cloze Deck", items, AnkiCardFormatCloze, now)
+	if err != nil {
+		t.Fatalf("BuildAnkiPackageWithFormat failed: %v", err)
+	}
+
+	zr, err := zip.NewReader(bytes.NewReader(pkgBytes), int64(len(pkgBytes)))
+	if err != nil {
+		t.Fatalf("open zip: %v", err)
+	}
+
+	var dbBytes []byte
+	for _, f := range zr.File {
+		if f.Name == "collection.anki2" {
+			rc, openErr := f.Open()
+			if openErr != nil {
+				t.Fatalf("open collection.anki2: %v", openErr)
+			}
+			var buf bytes.Buffer
+			_, _ = buf.ReadFrom(rc)
+			_ = rc.Close()
+			dbBytes = buf.Bytes()
+		}
+	}
+	if len(dbBytes) == 0 {
+		t.Fatal("missing collection.anki2")
+	}
+
+	tmpDB := filepath.Join(t.TempDir(), "cloze.anki2")
+	if err := os.WriteFile(tmpDB, dbBytes, 0o600); err != nil {
+		t.Fatalf("write temp db: %v", err)
+	}
+
+	db, err := sql.Open("sqlite", tmpDB)
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	defer db.Close()
+
+	var modelsJSON string
+	if err := db.QueryRow(`SELECT models FROM col WHERE id = 1`).Scan(&modelsJSON); err != nil {
+		t.Fatalf("query col.models: %v", err)
+	}
+	if !strings.Contains(modelsJSON, `"type":1`) || !strings.Contains(modelsJSON, `"{{cloze:Text}}"`) {
+		t.Fatalf("expected cloze model metadata, got %s", modelsJSON)
+	}
+
+	var flds1, flds2 string
+	if err := db.QueryRow(`SELECT flds FROM notes WHERE sfld = 'gezellig'`).Scan(&flds1); err != nil {
+		t.Fatalf("query cloze-1: %v", err)
+	}
+	if !strings.HasPrefix(flds1, "{{c1::Gezellig}}, kom binnen!"+ankiUnitSep+"cozy"+ankiUnitSep) {
+		t.Fatalf("unexpected cloze flds1: %q", flds1)
+	}
+
+	if err := db.QueryRow(`SELECT flds FROM notes WHERE sfld = 'amai'`).Scan(&flds2); err != nil {
+		t.Fatalf("query cloze-2: %v", err)
+	}
+	if !strings.HasPrefix(flds2, "{{c1::amai}} (wow)"+ankiUnitSep+"wow"+ankiUnitSep) {
+		t.Fatalf("unexpected cloze fallback flds2: %q", flds2)
+	}
+}

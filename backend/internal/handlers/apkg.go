@@ -11,18 +11,105 @@ import (
 	stdhtml "html"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sapling/internal/models"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	_ "modernc.org/sqlite"
 )
 
 const ankiUnitSep = "\x1f"
 
-// BuildAnkiPackage builds a standalone Anki .apkg archive containing collection.anki2 and media.
+// AnkiCardFormat controls whether Anki exports generate Basic or Cloze Deletion cards.
+type AnkiCardFormat string
+
+const (
+	AnkiCardFormatBasic AnkiCardFormat = "basic"
+	AnkiCardFormatCloze AnkiCardFormat = "cloze"
+)
+
+// ParseAnkiCardFormat validates an optional cardFormat parameter (defaults to basic).
+func ParseAnkiCardFormat(raw string) (AnkiCardFormat, bool) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", "basic":
+		return AnkiCardFormatBasic, true
+	case "cloze":
+		return AnkiCardFormatCloze, true
+	default:
+		return "", false
+	}
+}
+
+func isClozeWordRune(r rune) bool {
+	return unicode.IsLetter(r) || unicode.IsDigit(r)
+}
+
+func hasWordBoundaries(s string, start, end int) bool {
+	if start > 0 {
+		prev, _ := utf8.DecodeLastRuneInString(s[:start])
+		if isClozeWordRune(prev) {
+			return false
+		}
+	}
+	if end < len(s) {
+		next, _ := utf8.DecodeRuneInString(s[end:])
+		if isClozeWordRune(next) {
+			return false
+		}
+	}
+	return true
+}
+
+// BuildClozeText creates an Anki {{c1::...}} cloze deletion from term and its sentence context.
+func BuildClozeText(term, context, translation string) string {
+	trimmedTerm := strings.TrimSpace(term)
+	trimmedCtx := strings.TrimSpace(context)
+	trimmedTranslation := strings.TrimSpace(translation)
+
+	if trimmedTerm == "" {
+		return trimmedCtx
+	}
+	if trimmedCtx == "" {
+		if trimmedTranslation != "" {
+			return fmt.Sprintf("{{c1::%s}} (%s)", trimmedTerm, trimmedTranslation)
+		}
+		return fmt.Sprintf("{{c1::%s}}", trimmedTerm)
+	}
+
+	pattern := regexp.MustCompile("(?i)" + regexp.QuoteMeta(trimmedTerm))
+	matches := pattern.FindAllStringIndex(trimmedCtx, -1)
+	chosenStart, chosenEnd := -1, -1
+
+	for _, match := range matches {
+		if hasWordBoundaries(trimmedCtx, match[0], match[1]) {
+			chosenStart, chosenEnd = match[0], match[1]
+			break
+		}
+	}
+	if chosenStart == -1 && len(matches) > 0 {
+		chosenStart, chosenEnd = matches[0][0], matches[0][1]
+	}
+
+	if chosenStart >= 0 {
+		return trimmedCtx[:chosenStart] + "{{c1::" + trimmedCtx[chosenStart:chosenEnd] + "}}" + trimmedCtx[chosenEnd:]
+	}
+	return fmt.Sprintf("%s ({{c1::%s}})", trimmedCtx, trimmedTerm)
+}
+
+// BuildAnkiPackage builds a standalone Basic Anki .apkg archive containing collection.anki2 and media.
 func BuildAnkiPackage(deckName string, items []models.VocabItem, now time.Time) ([]byte, error) {
+	return BuildAnkiPackageWithFormat(deckName, items, AnkiCardFormatBasic, now)
+}
+
+// BuildAnkiPackageWithFormat builds a standalone Anki .apkg archive for Basic or Cloze Deletion cards.
+func BuildAnkiPackageWithFormat(deckName string, items []models.VocabItem, cardFormat AnkiCardFormat, now time.Time) ([]byte, error) {
+	if cardFormat != AnkiCardFormatCloze {
+		cardFormat = AnkiCardFormatBasic
+	}
 	if strings.TrimSpace(deckName) == "" {
 		deckName = "Sapling"
 	}
@@ -48,13 +135,16 @@ func BuildAnkiPackage(deckName string, items []models.VocabItem, now time.Time) 
 	}
 
 	modelID := int64(1700000000001)
+	if cardFormat == AnkiCardFormatCloze {
+		modelID = int64(1700000000003)
+	}
 	deckID := int64(1700000000002)
 
-	if err := insertAnkiCollectionMeta(db, modelID, deckID, deckName, now); err != nil {
+	if err := insertAnkiCollectionMeta(db, modelID, deckID, deckName, cardFormat, now); err != nil {
 		return nil, err
 	}
 
-	if err := insertAnkiNotesAndCards(db, modelID, deckID, items, now); err != nil {
+	if err := insertAnkiNotesAndCards(db, modelID, deckID, items, cardFormat, now); err != nil {
 		return nil, err
 	}
 
@@ -117,7 +207,7 @@ func initAnkiSchema(db *sql.DB) error {
 	return nil
 }
 
-func insertAnkiCollectionMeta(db *sql.DB, modelID, deckID int64, deckName string, now time.Time) error {
+func insertAnkiCollectionMeta(db *sql.DB, modelID, deckID int64, deckName string, cardFormat AnkiCardFormat, now time.Time) error {
 	nowSec := now.Unix()
 	nowMs := now.UnixMilli()
 
@@ -140,12 +230,13 @@ func insertAnkiCollectionMeta(db *sql.DB, modelID, deckID int64, deckName string
 		return err
 	}
 
+	modelName := "Sapling Vocab"
+	modelType := 0
 	fields := []map[string]any{
 		{"name": "Front", "ord": 0, "sticky": false, "rtl": false, "font": "Arial", "size": 20},
 		{"name": "Back", "ord": 1, "sticky": false, "rtl": false, "font": "Arial", "size": 20},
 		{"name": "Source", "ord": 2, "sticky": false, "rtl": false, "font": "Arial", "size": 14},
 	}
-
 	templates := []map[string]any{
 		{
 			"name":  "Card 1",
@@ -159,22 +250,47 @@ func insertAnkiCollectionMeta(db *sql.DB, modelID, deckID int64, deckName string
 			"bsize": 0,
 		},
 	}
+	req := [][]any{{0, "all", []int{0}}}
+
+	if cardFormat == AnkiCardFormatCloze {
+		modelName = "Sapling Cloze"
+		modelType = 1
+		fields = []map[string]any{
+			{"name": "Text", "ord": 0, "sticky": false, "rtl": false, "font": "Arial", "size": 20},
+			{"name": "Back Extra", "ord": 1, "sticky": false, "rtl": false, "font": "Arial", "size": 20},
+			{"name": "Source", "ord": 2, "sticky": false, "rtl": false, "font": "Arial", "size": 14},
+		}
+		templates = []map[string]any{
+			{
+				"name":  "Cloze",
+				"ord":   0,
+				"qfmt":  "{{cloze:Text}}",
+				"afmt":  "{{cloze:Text}}\n\n<hr id=answer>\n\n{{Back Extra}}{{#Source}}<br><br><small>{{Source}}</small>{{/Source}}",
+				"bqfmt": "",
+				"bafmt": "",
+				"did":   nil,
+				"bfont": "",
+				"bsize": 0,
+			},
+		}
+		req = [][]any{{0, "any", []int{0}}}
+	}
 
 	modelsBytes, err := json.Marshal(map[string]any{
 		strconv.FormatInt(modelID, 10): map[string]any{
 			"id":        modelID,
-			"name":      "Sapling Vocab",
-			"type":      0,
+			"name":      modelName,
+			"type":      modelType,
 			"mod":       nowSec,
 			"usn":       -1,
 			"sortf":     0,
 			"did":       deckID,
 			"tmpls":     templates,
 			"flds":      fields,
-			"css":       ".card { font-family: arial; font-size: 20px; text-align: center; color: black; background-color: white; }",
+			"css":       ".card { font-family: arial; font-size: 20px; text-align: center; color: black; background-color: white; }\n.cloze { font-weight: bold; color: blue; }",
 			"latexPre":  "",
 			"latexPost": "",
-			"req":       [][]any{{0, "all", []int{0}}},
+			"req":       req,
 		},
 	})
 	if err != nil {
@@ -229,7 +345,7 @@ func insertAnkiCollectionMeta(db *sql.DB, modelID, deckID int64, deckName string
 	return err
 }
 
-func insertAnkiNotesAndCards(db *sql.DB, modelID, deckID int64, items []models.VocabItem, now time.Time) error {
+func insertAnkiNotesAndCards(db *sql.DB, modelID, deckID int64, items []models.VocabItem, cardFormat AnkiCardFormat, now time.Time) error {
 	tx, err := db.Begin()
 	if err != nil {
 		return err
@@ -255,16 +371,6 @@ func insertAnkiNotesAndCards(db *sql.DB, modelID, deckID int64, items []models.V
 		noteID := baseID + int64(idx*2)
 		cardID := noteID + 1
 
-		front := stdhtml.EscapeString(strings.TrimSpace(item.Term))
-		backParts := []string{}
-		if tr := strings.TrimSpace(item.Translation); tr != "" {
-			backParts = append(backParts, stdhtml.EscapeString(tr))
-		}
-		if ctx := strings.TrimSpace(item.Context); ctx != "" {
-			backParts = append(backParts, "<i>"+stdhtml.EscapeString(ctx)+"</i>")
-		}
-		back := strings.Join(backParts, "<br>")
-
 		sourceLabel := strings.TrimSpace(item.VideoTitle)
 		if sourceLabel == "" {
 			sourceLabel = strings.TrimSpace(item.VideoID)
@@ -274,10 +380,28 @@ func insertAnkiNotesAndCards(db *sql.DB, modelID, deckID int64, items []models.V
 			source = stdhtml.EscapeString(fmt.Sprintf("%s @ %s", sourceLabel, formatTimestamp(item.TimestampSec)))
 		}
 
-		flds := strings.Join([]string{front, back, source}, ankiUnitSep)
-		sfld := strings.TrimSpace(item.Term)
+		var primaryField, secondaryField, sfld string
+		if cardFormat == AnkiCardFormatCloze {
+			clozeRaw := BuildClozeText(item.Term, item.Context, item.Translation)
+			primaryField = stdhtml.EscapeString(clozeRaw)
+			secondaryField = stdhtml.EscapeString(strings.TrimSpace(item.Translation))
+			sfld = strings.TrimSpace(item.Term)
+		} else {
+			primaryField = stdhtml.EscapeString(strings.TrimSpace(item.Term))
+			backParts := []string{}
+			if tr := strings.TrimSpace(item.Translation); tr != "" {
+				backParts = append(backParts, stdhtml.EscapeString(tr))
+			}
+			if ctx := strings.TrimSpace(item.Context); ctx != "" {
+				backParts = append(backParts, "<i>"+stdhtml.EscapeString(ctx)+"</i>")
+			}
+			secondaryField = strings.Join(backParts, "<br>")
+			sfld = strings.TrimSpace(item.Term)
+		}
+
+		flds := strings.Join([]string{primaryField, secondaryField, source}, ankiUnitSep)
 		csum := ankiChecksum(sfld)
-		guid := ankiNoteGUID(item, noteID)
+		guid := ankiNoteGUID(item, cardFormat, noteID)
 		tags := " " + buildAnkiTags(item) + " "
 
 		if _, err := noteStmt.Exec(noteID, guid, modelID, modSec, tags, flds, sfld, csum); err != nil {
@@ -301,10 +425,13 @@ func ankiChecksum(sfld string) int64 {
 	return int64(val)
 }
 
-func ankiNoteGUID(item models.VocabItem, fallback int64) string {
+func ankiNoteGUID(item models.VocabItem, cardFormat AnkiCardFormat, fallback int64) string {
 	seed := strings.TrimSpace(item.ID)
 	if seed == "" {
 		seed = fmt.Sprintf("%s:%s:%d", item.VideoID, item.Term, fallback)
+	}
+	if cardFormat == AnkiCardFormatCloze {
+		seed += ":cloze"
 	}
 	sum := sha1.Sum([]byte(seed))
 	return hex.EncodeToString(sum[:])[:10]
