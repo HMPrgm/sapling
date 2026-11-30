@@ -1,17 +1,25 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { FormEvent, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useAuth } from './AuthProvider';
 import UserAvatar from './UserAvatar';
 
-export default function Header() {
+interface HeaderProps {
+  searchQuery?: string;
+  onSearchChange?: (query: string) => void;
+}
+
+export default function Header({ searchQuery, onSearchChange }: HeaderProps) {
   const router = useRouter();
   const { user, isLoading, logout } = useAuth();
-  const [searchQuery, setSearchQuery] = useState('');
+  const [localQuery, setLocalQuery] = useState('');
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
+
+  const isControlledSearch = typeof onSearchChange === 'function';
+  const currentQuery = isControlledSearch ? (searchQuery ?? '') : localQuery;
 
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
@@ -22,6 +30,22 @@ export default function Header() {
     document.addEventListener('mousedown', handleClickOutside);
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
+
+  const handleQueryInput = (value: string) => {
+    if (isControlledSearch) {
+      onSearchChange(value);
+    } else {
+      setLocalQuery(value);
+    }
+  };
+
+  const handleSearchSubmit = (event: FormEvent) => {
+    event.preventDefault();
+    if (!isControlledSearch) {
+      const trimmed = currentQuery.trim();
+      router.push(trimmed ? `/?q=${encodeURIComponent(trimmed)}` : '/');
+    }
+  };
 
   const handleLogout = async () => {
     setMenuOpen(false);
@@ -47,27 +71,41 @@ export default function Header() {
       </div>
 
       {/* Search Bar */}
-      <div className="hidden sm:flex flex-1 max-w-2xl px-6">
-        <div className="flex w-full border border-gray-300 dark:border-zinc-700 rounded-full overflow-hidden bg-gray-50 dark:bg-zinc-950 focus-within:border-blue-500">
+      <form onSubmit={handleSearchSubmit} className="hidden sm:flex flex-1 max-w-2xl px-6">
+        <div className="flex w-full border border-gray-300 dark:border-zinc-700 rounded-full overflow-hidden bg-gray-50 dark:bg-zinc-950 focus-within:border-green-500">
           <input
             type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search for videos..."
-            className="w-full px-4 py-2 bg-transparent outline-none dark:text-white"
+            value={currentQuery}
+            onChange={(e) => handleQueryInput(e.target.value)}
+            placeholder="Search videos by title..."
+            aria-label="Search videos by title"
+            className="w-full px-4 py-2 bg-transparent outline-none dark:text-white text-sm"
           />
+          {currentQuery && (
+            <button
+              type="button"
+              onClick={() => handleQueryInput('')}
+              aria-label="Clear search"
+              title="Clear search"
+              className="px-2.5 text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 cursor-pointer"
+            >
+              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+              </svg>
+            </button>
+          )}
           <button
-            type="button"
+            type="submit"
             aria-label="Search videos"
             title="Search videos"
-            className="px-5 bg-gray-100 dark:bg-zinc-800 border-l border-gray-300 dark:border-zinc-700 hover:bg-gray-200 dark:hover:bg-zinc-700"
+            className="px-5 bg-gray-100 dark:bg-zinc-800 border-l border-gray-300 dark:border-zinc-700 hover:bg-gray-200 dark:hover:bg-zinc-700 cursor-pointer"
           >
             <svg className="w-5 h-5 text-gray-600 dark:text-gray-300" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"></path>
             </svg>
           </button>
         </div>
-      </div>
+      </form>
 
       {/* Right Actions */}
       <div className="flex items-center gap-2 relative" ref={menuRef}>

@@ -1,14 +1,16 @@
-import Header from './components/Header';
-import Footer from './components/Footer';
-import VideoGrid from './components/VideoGrid';
-
+import { Suspense } from 'react';
+import HomeCatalog from './components/HomeCatalog';
 
 export default function Home() {
   return (
-    <div className="dark:bg-zinc-900 p-4 flex flex-col min-h-screen">
-      <Header></Header>
-      <VideoGrid></VideoGrid>
-      <Footer></Footer>
-    </div>
+    <Suspense
+      fallback={
+        <div className="dark:bg-zinc-900 p-4 flex items-center justify-center min-h-screen text-gray-500 dark:text-gray-400">
+          Loading videos...
+        </div>
+      }
+    >
+      <HomeCatalog />
+    </Suspense>
   );
 }
