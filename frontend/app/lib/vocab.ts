@@ -64,6 +64,38 @@ function createLocalID(): string {
   return `guest-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
+export interface LookupExample {
+  example: string;
+  translation?: string;
+}
+
+export interface LookupEntry {
+  partOfSpeech: string;
+  definitions: string[];
+  examples?: LookupExample[];
+}
+
+export interface LookupResponse {
+  term: string;
+  found: boolean;
+  entries: LookupEntry[];
+  wiktionaryUrl: string;
+}
+
+export async function lookupDutchWord(
+  term: string,
+  signal?: AbortSignal
+): Promise<LookupResponse> {
+  const response = await fetch(`/api/vocab/lookup?term=${encodeURIComponent(term.trim())}`, {
+    signal,
+    cache: 'no-store',
+  });
+  if (!response.ok) {
+    throw new Error('Wiktionary lookup failed');
+  }
+  return (await response.json()) as LookupResponse;
+}
+
 export async function fetchUserVocab(videoId?: string): Promise<VocabItem[]> {
   const query = videoId ? `?videoId=${encodeURIComponent(videoId)}` : '';
   const response = await fetch(`/api/vocab${query}`, {

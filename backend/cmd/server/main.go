@@ -30,6 +30,7 @@ func setupRoutes(
 	videoHandler *handlers.VideoHandler,
 	authHandler *handlers.AuthHandler,
 	vocabHandler *handlers.VocabHandler,
+	lookupHandler *handlers.LookupHandler,
 ) {
 	mux.HandleFunc("GET /api/videos", videoHandler.GetVideos)
 	mux.HandleFunc("POST /api/videos", videoHandler.AddVideo)
@@ -37,6 +38,7 @@ func setupRoutes(
 
 	mux.HandleFunc("GET /api/vocab", vocabHandler.ListVocab)
 	mux.HandleFunc("POST /api/vocab", vocabHandler.CreateVocab)
+	mux.HandleFunc("GET /api/vocab/lookup", lookupHandler.Lookup)
 	mux.HandleFunc("POST /api/vocab/deck", vocabHandler.AddToDeck)
 	mux.HandleFunc("GET /api/vocab/export", vocabHandler.ExportVocab)
 	mux.HandleFunc("PATCH /api/vocab/{id}", vocabHandler.UpdateVocab)
@@ -99,6 +101,7 @@ func main() {
 		os.Getenv("GOOGLE_REDIRECT_URL"),
 	)
 	vocabHandler := handlers.NewVocabHandler(vocabStore, videoStore, sessionManager)
+	lookupHandler := handlers.NewLookupHandler()
 
 	seedCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
@@ -107,7 +110,7 @@ func main() {
 	}
 
 	mux := http.NewServeMux()
-	setupRoutes(mux, videoHandler, authHandler, vocabHandler)
+	setupRoutes(mux, videoHandler, authHandler, vocabHandler, lookupHandler)
 
 	port := os.Getenv("PORT")
 	if port == "" {

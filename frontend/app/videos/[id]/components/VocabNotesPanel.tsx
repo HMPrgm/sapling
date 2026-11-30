@@ -1,10 +1,15 @@
 'use client';
 
-import { FormEvent, useState } from 'react';
+import { FormEvent, useEffect, useState } from 'react';
 import Link from 'next/link';
 import VocabExportMenu from '../../../components/VocabExportMenu';
 import { Video } from '../../../lib/videos';
-import { VocabItem, formatTimestamp } from '../../../lib/vocab';
+import {
+  LookupResponse,
+  VocabItem,
+  formatTimestamp,
+  lookupDutchWord,
+} from '../../../lib/vocab';
 
 interface VocabNotesPanelProps {
   video: Video;
@@ -68,6 +73,57 @@ export default function VocabNotesPanel({
   const [editContext, setEditContext] = useState('');
   const [isSavingEdit, setIsSavingEdit] = useState(false);
 
+  // Wiktionary lookup state
+  const [lookupResult, setLookupResult] = useState<LookupResponse | null>(null);
+  const [isLookingUp, setIsLookingUp] = useState(false);
+  const [lookupError, setLookupError] = useState('');
+  const [lookupDismissed, setLookupDismissed] = useState(false);
+
+  useEffect(() => {
+    const trimmed = term.trim();
+    if (trimmed.length < 2 || trimmed.includes(' ')) {
+      return;
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      setIsLookingUp(true);
+      setLookupError('');
+      try {
+        const result = await lookupDutchWord(trimmed, controller.signal);
+        setLookupResult(result);
+        setLookupDismissed(false);
+      } catch (err) {
+        if ((err as Error).name !== 'AbortError') {
+          setLookupError('Wiktionary lookup unavailable.');
+        }
+      } finally {
+        setIsLookingUp(false);
+      }
+    }, 500);
+
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [term]);
+
+  const handleManualLookup = async () => {
+    const trimmed = term.trim();
+    if (!trimmed) return;
+    setIsLookingUp(true);
+    setLookupError('');
+    setLookupDismissed(false);
+    try {
+      const result = await lookupDutchWord(trimmed);
+      setLookupResult(result);
+    } catch {
+      setLookupError('Wiktionary lookup unavailable.');
+    } finally {
+      setIsLookingUp(false);
+    }
+  };
+
   const effectiveTimestamp = capturedTime ?? Math.max(0, Math.floor(currentTime));
 
   const handleTermFocus = () => {
@@ -82,6 +138,10 @@ export default function VocabNotesPanel({
       setCapturedTime(Math.max(0, Math.floor(currentTime)));
     }
     setTerm(nextValue);
+    if (nextValue.trim().length < 2) {
+      setLookupResult(null);
+      setLookupError('');
+    }
   };
 
   const handleSyncTimestamp = () => {
@@ -108,6 +168,9 @@ export default function VocabNotesPanel({
       setTranslation('');
       setContext('');
       setCapturedTime(null);
+      setLookupResult(null);
+      setLookupError('');
+      setLookupDismissed(false);
       onFinishTyping?.();
     } catch {
       setLocalError('Failed to save note. Please try again.');
@@ -198,7 +261,7 @@ export default function VocabNotesPanel({
 
       {/* Add Note Form */}
       <form onSubmit={handleAddNote} className="mt-3 space-y-2.5 pb-4 border-b border-gray-100 dark:border-zinc-800">
-        <div>
+        <div className="flex items-center gap-1.5">
           <input
             type="text"
             required
@@ -207,9 +270,91 @@ export default function VocabNotesPanel({
             onChange={(e) => handleTermChange(e.target.value)}
             placeholder="Word or phrase (e.g. gezellig)"
             aria-label="Word or phrase"
-            className="w-full px-3 py-2 text-sm rounded-xl border border-gray-300 dark:border-zinc-700 bg-gray-50 dark:bg-zinc-950 text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-green-500"
+            className="flex-1 min-w-0 px-3 py-2 text-sm rounded-xl border border-gray-300 dark:border-zinc-700 bg-gray-50 dark:bg-zinc-950 text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-green-500"
           />
+          <button
+            type="button"
+            disabled={!term.trim() || isLookingUp}
+            onClick={() => void handleManualLookup()}
+            title="Look up on Wiktionary"
+            className="px-2.5 py-2 rounded-xl border border-gray-300 dark:border-zinc-700 bg-gray-50 dark:bg-zinc-800 hover:bg-gray-100 dark:hover:bg-zinc-700 disabled:opacity-50 text-xs font-medium text-gray-700 dark:text-gray-200 whitespace-nowrap cursor-pointer"
+          >
+            {isLookingUp ? '...' : 'Look up'}
+          </button>
         </div>
+
+        {/* Wiktionary Suggestions */}
+        {!lookupDismissed && (lookupResult || lookupError) && (
+          <div className="rounded-xl border border-blue-200/80 dark:border-blue-900/50 bg-blue-50/70 dark:bg-blue-950/20 p-2.5 text-xs space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-semibold text-blue-900 dark:text-blue-200">
+                Wiktionary {lookupResult ? `(${lookupResult.term})` : ''}
+              </span>
+              <div className="flex items-center gap-2">
+                {lookupResult?.wiktionaryUrl && (
+                  <a
+                    href={lookupResult.wiktionaryUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-[11px] text-blue-700 dark:text-blue-300 hover:underline"
+                  >
+                    Open ↗
+                  </a>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setLookupDismissed(true)}
+                  aria-label="Dismiss lookup suggestions"
+                  className="text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 cursor-pointer"
+                >
+                  ×
+                </button>
+              </div>
+            </div>
+
+            {lookupError ? (
+              <p className="text-[11px] text-red-600 dark:text-red-400">{lookupError}</p>
+            ) : lookupResult && !lookupResult.found ? (
+              <p className="text-[11px] text-gray-600 dark:text-gray-400">
+                No Dutch/Flemish entry found—enter translation manually below.
+              </p>
+            ) : (
+              lookupResult?.entries.slice(0, 2).map((entry, idx) => (
+                <div key={`${entry.partOfSpeech}-${idx}`} className="space-y-1">
+                  {entry.partOfSpeech && (
+                    <span className="inline-block text-[10px] font-semibold uppercase tracking-wide text-blue-800 dark:text-blue-300">
+                      {entry.partOfSpeech}
+                    </span>
+                  )}
+                  <div className="space-y-1">
+                    {entry.definitions.slice(0, 2).map((def, defIdx) => (
+                      <button
+                        key={defIdx}
+                        type="button"
+                        onClick={() => setTranslation(def)}
+                        title="Click to use this translation"
+                        className="w-full text-left px-2 py-1 rounded-lg bg-white/80 dark:bg-zinc-900/70 hover:bg-white dark:hover:bg-zinc-900 border border-blue-100 dark:border-zinc-700 text-[11px] text-gray-800 dark:text-gray-200 transition-colors cursor-pointer"
+                      >
+                        {def}
+                      </button>
+                    ))}
+                  </div>
+                  {entry.examples && entry.examples[0] && (
+                    <button
+                      type="button"
+                      onClick={() => setContext(entry.examples![0].example)}
+                      title="Use example sentence as context"
+                      className="text-[11px] text-blue-700 dark:text-blue-300 hover:underline cursor-pointer"
+                    >
+                      + Use example: &ldquo;{entry.examples[0].example}&rdquo;
+                    </button>
+                  )}
+                </div>
+              ))
+            )}
+          </div>
+        )}
+
         <div>
           <input
             type="text"
