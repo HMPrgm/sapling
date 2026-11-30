@@ -4,15 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useAuth } from './AuthProvider';
-
-function getInitials(name: string, email: string): string {
-  const source = (name || email || 'U').trim();
-  const parts = source.split(/\s+/).filter(Boolean);
-  if (parts.length >= 2) {
-    return (parts[0][0] + parts[1][0]).toUpperCase();
-  }
-  return source.slice(0, 2).toUpperCase();
-}
+import UserAvatar from './UserAvatar';
 
 export default function Header() {
   const router = useRouter();
@@ -90,19 +82,7 @@ export default function Header() {
               aria-label="Account menu"
               className="flex items-center gap-2 rounded-full pl-1 pr-3 py-1 hover:bg-gray-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
             >
-              {user.avatarUrl ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img
-                  src={user.avatarUrl}
-                  alt={user.name}
-                  referrerPolicy="no-referrer"
-                  className="w-8 h-8 rounded-full object-cover border border-gray-200 dark:border-zinc-700"
-                />
-              ) : (
-                <div className="w-8 h-8 rounded-full bg-green-600 text-white flex items-center justify-center font-bold text-xs">
-                  {getInitials(user.name, user.email)}
-                </div>
-              )}
+              <UserAvatar name={user.name} email={user.email} avatarUrl={user.avatarUrl} />
               <span className="hidden md:inline text-sm font-medium text-gray-800 dark:text-gray-100 max-w-[140px] truncate">
                 {user.name}
               </span>
@@ -117,6 +97,13 @@ export default function Header() {
                     Signed in via {user.provider}
                   </span>
                 </div>
+                <Link
+                  href="/profile"
+                  onClick={() => setMenuOpen(false)}
+                  className="block w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-zinc-700/60 transition-colors"
+                >
+                  Profile &amp; progress
+                </Link>
                 <button
                   type="button"
                   onClick={handleLogout}
