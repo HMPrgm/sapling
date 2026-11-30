@@ -2,24 +2,8 @@
 
 import { useState, useEffect } from 'react';
 import Link from 'next/link';
-
-interface Video {
-    id: string;
-    title: string;
-    description: string;
-    thumbnail: string;
-    channel: string;
-    duration: string;
-    views: number;
-    likes: number;
-    dislikes: number;
-    comments: string[];
-    date: string;
-    url: string;
-    level: string;
-    tags: string[];
-    dialect: string;
-}
+import VideoBadges from './VideoBadges';
+import { Video, formatVideoDate, formatViews } from '../lib/videos';
 
 export default function VideoGrid() {
     const [videos, setVideos] = useState<Video[]>([]);
@@ -42,14 +26,6 @@ export default function VideoGrid() {
 
         fetchVideos();
     }, []);
-
-    const formatViews = (views: number) => {
-        return new Intl.NumberFormat('nl-NL', { notation: "compact", compactDisplay: "short" }).format(views);
-    };
-
-    const formatDate = (dateString: string) => {
-        return new Date(dateString).toLocaleDateString('nl-NL', { year: 'numeric', month: 'short', day: 'numeric' });
-    };
 
     if (isLoading || videos.length === 0) {
         return (
@@ -96,17 +72,10 @@ export default function VideoGrid() {
                             <div className="text-[13px] text-gray-600 dark:text-gray-400 flex items-center gap-1">
                                 <span>{formatViews(video.views)} weergaven</span>
                                 <span className="text-[10px] leading-none">•</span>
-                                <span>{formatDate(video.date)}</span>
+                                <span>{formatVideoDate(video.date)}</span>
                             </div>
-                            <div className="flex flex-wrap gap-1.5 mt-2">
-                                <span className="bg-blue-100 dark:bg-blue-900/30 text-blue-800 dark:text-blue-300 text-[11px] px-2 py-0.5 rounded font-medium">
-                                    Level: {video.level}
-                                </span>
-                                {video.dialect === 'fl' && (
-                                    <span className="bg-amber-100 dark:bg-amber-900/30 text-amber-800 dark:text-amber-300 text-[11px] px-2 py-0.5 rounded font-medium">
-                                        Flemish
-                                    </span>
-                                )}
+                            <div className="mt-2">
+                                <VideoBadges level={video.level} dialect={video.dialect} tags={video.tags} />
                             </div>
                         </div>
                     </div>

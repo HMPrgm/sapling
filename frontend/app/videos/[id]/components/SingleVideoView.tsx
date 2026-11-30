@@ -1,25 +1,9 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import VideoPlayer from './VideoPlayer'; // Adjust the import path as needed
-
-interface Video {
-    id: string;
-    title: string;
-    description: string;
-    thumbnail: string;
-    channel: string;
-    duration: string;
-    views: number;
-    likes: number;
-    dislikes: number;
-    comments: string[];
-    date: string;
-    url: string;
-    level: string;
-    tags: string[];
-    dialect: string;
-}
+import VideoPlayer from './VideoPlayer';
+import VideoBadges from '../../../components/VideoBadges';
+import { Video, formatVideoDate, formatViews } from '../../../lib/videos';
 
 export default function SingleVideoView({ videoId }: { videoId: string }) {
     const [video, setVideo] = useState<Video | null>(null);
@@ -28,7 +12,6 @@ export default function SingleVideoView({ videoId }: { videoId: string }) {
     useEffect(() => {
         const fetchVideo = async () => {
             try {
-                // Fetching the specific video by ID
                 const response = await fetch(`/api/videos/${videoId}`);
                 if (response.ok) {
                     const data = await response.json();
@@ -45,14 +28,6 @@ export default function SingleVideoView({ videoId }: { videoId: string }) {
             fetchVideo();
         }
     }, [videoId]);
-
-    const formatViews = (views: number) => {
-        return new Intl.NumberFormat('nl-NL', { notation: "compact", compactDisplay: "short" }).format(views);
-    };
-
-    const formatDate = (dateString: string) => {
-        return new Date(dateString).toLocaleDateString('nl-NL', { year: 'numeric', month: 'long', day: 'numeric' });
-    };
 
     if (isLoading) {
         return (
@@ -84,7 +59,7 @@ export default function SingleVideoView({ videoId }: { videoId: string }) {
                     {video.title}
                 </h1>
 
-                {/* Channel & Action Row */}
+                {/* Channel & Video Metadata Row */}
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-4">
                     <div className="flex items-center gap-3">
                         <div className="w-10 h-10 rounded-full bg-gray-200 dark:bg-zinc-700 flex-shrink-0 flex items-center justify-center text-gray-600 dark:text-gray-200 font-bold uppercase text-lg">
@@ -94,13 +69,22 @@ export default function SingleVideoView({ videoId }: { videoId: string }) {
                             <h3 className="font-semibold text-gray-900 dark:text-white text-[15px]">
                                 {video.channel}
                             </h3>
+                            <div className="text-xs text-gray-600 dark:text-gray-400 flex items-center gap-1.5 mt-0.5">
+                                <span>{formatViews(video.views)} weergaven</span>
+                                <span aria-hidden="true">•</span>
+                                <span>{formatVideoDate(video.date, 'long')}</span>
+                            </div>
                         </div>
                     </div>
-                </div>
 
-                
+                    <VideoBadges
+                        level={video.level}
+                        dialect={video.dialect}
+                        tags={video.tags}
+                        size="md"
+                    />
+                </div>
             </div>
-            
         </div>
     );
 }
