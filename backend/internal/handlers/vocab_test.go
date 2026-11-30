@@ -1,0 +1,354 @@
+package handlers
+
+import (
+	"bytes"
+	"context"
+	"encoding/csv"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"sapling/internal/auth"
+	"sapling/internal/models"
+	"sapling/internal/store"
+	"strings"
+	"testing"
+	"time"
+)
+
+type memoryVocabStore struct {
+	byUser map[string]map[string]models.VocabItem
+}
+
+func newMemoryVocabStore() *memoryVocabStore {
+	return &memoryVocabStore{
+		byUser: make(map[string]map[string]models.VocabItem),
+	}
+}
+
+func (m *memoryVocabStore) ListVocab(_ context.Context, userID string, filter store.VocabFilter) ([]models.VocabItem, error) {
+	items := []models.VocabItem{}
+	for _, item := range m.byUser[userID] {
+		if store.MatchesVocabFilter(item, filter) {
+			items = append(items, item)
+		}
+	}
+	store.SortVocabItems(items)
+	return items, nil
+}
+
+func (m *memoryVocabStore) GetVocab(_ context.Context, userID, id string) (*models.VocabItem, error) {
+	userMap := m.byUser[userID]
+	item, ok := userMap[id]
+	if !ok {
+		return nil, store.ErrVocabNotFound
+	}
+	copyItem := item
+	return &copyItem, nil
+}
+
+func (m *memoryVocabStore) SaveVocab(_ context.Context, item models.VocabItem) error {
+	store.NormalizeVocabItem(&item)
+	if err := store.ValidateVocabItem(item); err != nil {
+		return err
+	}
+	if _, ok := m.byUser[item.UserID]; !ok {
+		m.byUser[item.UserID] = make(map[string]models.VocabItem)
+	}
+	m.byUser[item.UserID][item.ID] = item
+	return nil
+}
+
+func (m *memoryVocabStore) AddToDeck(_ context.Context, userID string, ids []string, updatedAt time.Time) ([]models.VocabItem, error) {
+	userMap := m.byUser[userID]
+	updated := []models.VocabItem{}
+	seen := make(map[string]struct{}, len(ids))
+	for _, id := range ids {
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		item, ok := userMap[id]
+		if !ok {
+			continue
+		}
+		item.InDeck = true
+		item.UpdatedAt = updatedAt
+		userMap[id] = item
+		updated = append(updated, item)
+	}
+	store.SortVocabItems(updated)
+	return updated, nil
+}
+
+func (m *memoryVocabStore) DeleteVocab(_ context.Context, userID, id string) error {
+	userMap := m.byUser[userID]
+	if _, ok := userMap[id]; !ok {
+		return store.ErrVocabNotFound
+	}
+	delete(userMap, id)
+	return nil
+}
+
+func newVocabTestMux(t *testing.T) (*http.ServeMux, *auth.SessionManager, *memoryVocabStore) {
+	t.Helper()
+	sessions := auth.NewSessionManager("vocab-test-secret")
+	vocabStore := newMemoryVocabStore()
+	videoStore := newMemoryVideoStore(
+		models.YouTubeVideo{
+			ID:      "ZjxhGCbznis",
+			Title:   "CONDITIONAL Grammar | Street Interview",
+			Dialect: "nl",
+			Level:   "B1",
+		},
+		models.YouTubeVideo{
+			ID:      "aU-BqBL7tZs",
+			Title:   "Flemish Comprehension",
+			Dialect: "fl",
+			Level:   "A2",
+		},
+	)
+	h := NewVocabHandler(vocabStore, videoStore, sessions)
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/vocab", h.ListVocab)
+	mux.HandleFunc("POST /api/vocab", h.CreateVocab)
+	mux.HandleFunc("POST /api/vocab/deck", h.AddToDeck)
+	mux.HandleFunc("GET /api/vocab/export", h.ExportVocab)
+	mux.HandleFunc("PATCH /api/vocab/{id}", h.UpdateVocab)
+	mux.HandleFunc("DELETE /api/vocab/{id}", h.DeleteVocab)
+	return mux, sessions, vocabStore
+}
+
+func authCookieForUser(t *testing.T, sessions *auth.SessionManager, userID string) *http.Cookie {
+	t.Helper()
+	token, err := sessions.Sign(userID)
+	if err != nil {
+		t.Fatalf("Sign failed: %v", err)
+	}
+	return &http.Cookie{
+		Name:  auth.SessionCookieName,
+		Value: token,
+	}
+}
+
+func TestVocabEndpointsRequireAuth(t *testing.T) {
+	mux, _, _ := newVocabTestMux(t)
+
+	requests := []struct {
+		method string
+		path   string
+	}{
+		{http.MethodGet, "/api/vocab"},
+		{http.MethodPost, "/api/vocab"},
+		{http.MethodPost, "/api/vocab/deck"},
+		{http.MethodGet, "/api/vocab/export?format=csv"},
+		{http.MethodPatch, "/api/vocab/abc"},
+		{http.MethodDelete, "/api/vocab/abc"},
+	}
+
+	for _, tc := range requests {
+		req := httptest.NewRequest(tc.method, tc.path, nil)
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("%s %s expected 401, got %d", tc.method, tc.path, rec.Code)
+		}
+	}
+}
+
+func TestVocabCRUDFiltersDeckAndIsolation(t *testing.T) {
+	mux, sessions, _ := newVocabTestMux(t)
+	cookieA := authCookieForUser(t, sessions, "user-a")
+	cookieB := authCookieForUser(t, sessions, "user-b")
+
+	// 1. Create a vocab note (auto-enriches title, dialect, level from VideoStore)
+	body := `{"videoId":"ZjxhGCbznis","term":"gezellig","translation":"cozy","context":"Het was heel gezellig.","timestampSec":74}`
+	createReq := httptest.NewRequest(http.MethodPost, "/api/vocab", strings.NewReader(body))
+	createReq.AddCookie(cookieA)
+	createRec := httptest.NewRecorder()
+	mux.ServeHTTP(createRec, createReq)
+
+	if createRec.Code != http.StatusCreated {
+		t.Fatalf("expected 201, got %d: %s", createRec.Code, createRec.Body.String())
+	}
+	var createdResp struct {
+		Item models.VocabItem `json:"item"`
+	}
+	if err := json.NewDecoder(createRec.Body).Decode(&createdResp); err != nil {
+		t.Fatalf("decode create response: %v", err)
+	}
+	item := createdResp.Item
+	if item.VideoTitle != "CONDITIONAL Grammar | Street Interview" || item.Dialect != "nl" || item.Level != "B1" {
+		t.Fatalf("expected enriched video metadata, got %+v", item)
+	}
+	if item.Status != models.VocabStatusNew || item.InDeck {
+		t.Fatalf("expected status=new and inDeck=false, got %+v", item)
+	}
+
+	// 2. Create a second Flemish note
+	bodyFL := `{"videoId":"aU-BqBL7tZs","term":"amai","translation":"wow","timestampSec":12}`
+	reqFL := httptest.NewRequest(http.MethodPost, "/api/vocab", strings.NewReader(bodyFL))
+	reqFL.AddCookie(cookieA)
+	recFL := httptest.NewRecorder()
+	mux.ServeHTTP(recFL, reqFL)
+	if recFL.Code != http.StatusCreated {
+		t.Fatalf("expected 201 for second item, got %d", recFL.Code)
+	}
+
+	// 3. Filter by dialect=nl
+	listReq := httptest.NewRequest(http.MethodGet, "/api/vocab?dialect=nl", nil)
+	listReq.AddCookie(cookieA)
+	listRec := httptest.NewRecorder()
+	mux.ServeHTTP(listRec, listReq)
+	if listRec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", listRec.Code)
+	}
+	var listResp struct {
+		Items []models.VocabItem `json:"items"`
+	}
+	if err := json.NewDecoder(listRec.Body).Decode(&listResp); err != nil {
+		t.Fatalf("decode list response: %v", err)
+	}
+	if len(listResp.Items) != 1 || listResp.Items[0].Term != "gezellig" {
+		t.Fatalf("expected only dutch item, got %+v", listResp.Items)
+	}
+
+	// 4. Bulk add to Study Deck
+	deckBody, _ := json.Marshal(map[string]any{"ids": []string{item.ID}})
+	deckReq := httptest.NewRequest(http.MethodPost, "/api/vocab/deck", bytes.NewReader(deckBody))
+	deckReq.AddCookie(cookieA)
+	deckRec := httptest.NewRecorder()
+	mux.ServeHTTP(deckRec, deckReq)
+	if deckRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 from AddToDeck, got %d: %s", deckRec.Code, deckRec.Body.String())
+	}
+
+	// 5. Partial update (status -> known)
+	patchReq := httptest.NewRequest(http.MethodPatch, "/api/vocab/"+item.ID, strings.NewReader(`{"status":"known","translation":"cozy, convivial"}`))
+	patchReq.AddCookie(cookieA)
+	patchRec := httptest.NewRecorder()
+	mux.ServeHTTP(patchRec, patchReq)
+	if patchRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 from PATCH, got %d: %s", patchRec.Code, patchRec.Body.String())
+	}
+	var patchResp struct {
+		Item models.VocabItem `json:"item"`
+	}
+	if err := json.NewDecoder(patchRec.Body).Decode(&patchResp); err != nil {
+		t.Fatalf("decode patch response: %v", err)
+	}
+	if !patchResp.Item.InDeck || patchResp.Item.Status != models.VocabStatusKnown || patchResp.Item.Translation != "cozy, convivial" {
+		t.Fatalf("unexpected patched item: %+v", patchResp.Item)
+	}
+
+	// 6. User B cannot see, update, or delete User A's item
+	otherListReq := httptest.NewRequest(http.MethodGet, "/api/vocab", nil)
+	otherListReq.AddCookie(cookieB)
+	otherListRec := httptest.NewRecorder()
+	mux.ServeHTTP(otherListRec, otherListReq)
+	var otherResp struct {
+		Items []models.VocabItem `json:"items"`
+	}
+	_ = json.NewDecoder(otherListRec.Body).Decode(&otherResp)
+	if len(otherResp.Items) != 0 {
+		t.Fatalf("expected user-b to have 0 items, got %d", len(otherResp.Items))
+	}
+
+	otherDelReq := httptest.NewRequest(http.MethodDelete, "/api/vocab/"+item.ID, nil)
+	otherDelReq.AddCookie(cookieB)
+	otherDelRec := httptest.NewRecorder()
+	mux.ServeHTTP(otherDelRec, otherDelReq)
+	if otherDelRec.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 deleting another user's vocab, got %d", otherDelRec.Code)
+	}
+
+	// 7. User A deletes their item
+	delReq := httptest.NewRequest(http.MethodDelete, "/api/vocab/"+item.ID, nil)
+	delReq.AddCookie(cookieA)
+	delRec := httptest.NewRecorder()
+	mux.ServeHTTP(delRec, delReq)
+	if delRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 deleting own vocab, got %d", delRec.Code)
+	}
+}
+
+func TestVocabExportFormats(t *testing.T) {
+	mux, sessions, vocabStore := newVocabTestMux(t)
+	cookie := authCookieForUser(t, sessions, "user-export")
+
+	now := time.Date(2026, 11, 30, 10, 0, 0, 0, time.UTC)
+	if err := vocabStore.SaveVocab(context.Background(), models.VocabItem{
+		ID:           "v-nl",
+		UserID:       "user-export",
+		VideoID:      "ZjxhGCbznis",
+		VideoTitle:   "Street, Interview",
+		Dialect:      "nl",
+		Level:        "B1",
+		Term:         "alstublieft",
+		Translation:  "please",
+		Context:      "Koffie, alstublieft",
+		TimestampSec: 95,
+		InDeck:       true,
+		Status:       models.VocabStatusLearning,
+		CreatedAt:    now,
+		UpdatedAt:    now,
+	}); err != nil {
+		t.Fatalf("seed vocab: %v", err)
+	}
+
+	// CSV
+	csvReq := httptest.NewRequest(http.MethodGet, "/api/vocab/export?format=csv", nil)
+	csvReq.AddCookie(cookie)
+	csvRec := httptest.NewRecorder()
+	mux.ServeHTTP(csvRec, csvReq)
+	if csvRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for CSV, got %d", csvRec.Code)
+	}
+	if !strings.Contains(csvRec.Header().Get("Content-Type"), "text/csv") {
+		t.Fatalf("unexpected CSV Content-Type: %q", csvRec.Header().Get("Content-Type"))
+	}
+	rows, err := csv.NewReader(bytes.NewReader(csvRec.Body.Bytes())).ReadAll()
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("expected 2 CSV rows, got %d (err=%v)", len(rows), err)
+	}
+	if rows[1][0] != "alstublieft" || rows[1][3] != "Dutch" || rows[1][6] != "1:35" {
+		t.Fatalf("unexpected CSV row: %+v", rows[1])
+	}
+
+	// TSV
+	tsvReq := httptest.NewRequest(http.MethodGet, "/api/vocab/export?format=tsv", nil)
+	tsvReq.AddCookie(cookie)
+	tsvRec := httptest.NewRecorder()
+	mux.ServeHTTP(tsvRec, tsvReq)
+	if tsvRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for TSV, got %d", tsvRec.Code)
+	}
+	if !strings.Contains(tsvRec.Body.String(), "alstublieft\tplease\t") {
+		t.Fatalf("expected tab-separated output, got %q", tsvRec.Body.String())
+	}
+
+	// Anki
+	ankiReq := httptest.NewRequest(http.MethodGet, "/api/vocab/export?format=anki", nil)
+	ankiReq.AddCookie(cookie)
+	ankiRec := httptest.NewRecorder()
+	mux.ServeHTTP(ankiRec, ankiReq)
+	if ankiRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for Anki, got %d", ankiRec.Code)
+	}
+	ankiBody := ankiRec.Body.String()
+	if !strings.HasPrefix(ankiBody, "#separator:tab\n#html:false\n#tags column:4\n") {
+		t.Fatalf("missing Anki headers in %q", ankiBody)
+	}
+	if !strings.Contains(ankiBody, "alstublieft\tplease — Koffie, alstublieft\tStreet, Interview @ 1:35\tsapling dutch B1\n") {
+		t.Fatalf("unexpected Anki row in %q", ankiBody)
+	}
+
+	// Invalid format
+	badReq := httptest.NewRequest(http.MethodGet, "/api/vocab/export?format=xml", nil)
+	badReq.AddCookie(cookie)
+	badRec := httptest.NewRecorder()
+	mux.ServeHTTP(badRec, badReq)
+	if badRec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for invalid export format, got %d", badRec.Code)
+	}
+}

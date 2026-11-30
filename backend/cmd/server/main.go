@@ -25,10 +25,22 @@ func helloHandler(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(message)
 }
 
-func setupRoutes(mux *http.ServeMux, videoHandler *handlers.VideoHandler, authHandler *handlers.AuthHandler) {
+func setupRoutes(
+	mux *http.ServeMux,
+	videoHandler *handlers.VideoHandler,
+	authHandler *handlers.AuthHandler,
+	vocabHandler *handlers.VocabHandler,
+) {
 	mux.HandleFunc("GET /api/videos", videoHandler.GetVideos)
 	mux.HandleFunc("POST /api/videos", videoHandler.AddVideo)
 	mux.HandleFunc("GET /api/videos/{id}", videoHandler.GetVideoByID)
+
+	mux.HandleFunc("GET /api/vocab", vocabHandler.ListVocab)
+	mux.HandleFunc("POST /api/vocab", vocabHandler.CreateVocab)
+	mux.HandleFunc("POST /api/vocab/deck", vocabHandler.AddToDeck)
+	mux.HandleFunc("GET /api/vocab/export", vocabHandler.ExportVocab)
+	mux.HandleFunc("PATCH /api/vocab/{id}", vocabHandler.UpdateVocab)
+	mux.HandleFunc("DELETE /api/vocab/{id}", vocabHandler.DeleteVocab)
 
 	mux.HandleFunc("POST /api/auth/logout", authHandler.Logout)
 	mux.HandleFunc("GET /api/auth/me", authHandler.Me)
@@ -73,6 +85,7 @@ func main() {
 	videoHandler := handlers.NewVideoHandler(videoStore, ytClient)
 
 	userStore := store.NewFirestoreUserStore(fsClient)
+	vocabStore := store.NewFirestoreVocabStore(fsClient)
 	sessionManager := auth.NewSessionManager(os.Getenv("SESSION_SECRET"))
 	googleOAuth := handlers.NewGoogleOAuthClient(
 		os.Getenv("GOOGLE_CLIENT_ID"),
@@ -85,6 +98,7 @@ func main() {
 		os.Getenv("APP_BASE_URL"),
 		os.Getenv("GOOGLE_REDIRECT_URL"),
 	)
+	vocabHandler := handlers.NewVocabHandler(vocabStore, videoStore, sessionManager)
 
 	seedCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
@@ -93,7 +107,7 @@ func main() {
 	}
 
 	mux := http.NewServeMux()
-	setupRoutes(mux, videoHandler, authHandler)
+	setupRoutes(mux, videoHandler, authHandler, vocabHandler)
 
 	port := os.Getenv("PORT")
 	if port == "" {

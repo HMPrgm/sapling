@@ -1,0 +1,513 @@
+package handlers
+
+import (
+	"bytes"
+	"encoding/csv"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"sapling/internal/auth"
+	"sapling/internal/models"
+	"sapling/internal/store"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// VocabHandler serves authenticated vocabulary notes, study deck, and export endpoints.
+type VocabHandler struct {
+	Store    store.VocabStore
+	Videos   store.VideoStore
+	Sessions *auth.SessionManager
+}
+
+// NewVocabHandler constructs a VocabHandler with its backing stores and session manager.
+func NewVocabHandler(vocabStore store.VocabStore, videoStore store.VideoStore, sessions *auth.SessionManager) *VocabHandler {
+	return &VocabHandler{
+		Store:    vocabStore,
+		Videos:   videoStore,
+		Sessions: sessions,
+	}
+}
+
+type createVocabRequest struct {
+	VideoID      string `json:"videoId"`
+	VideoTitle   string `json:"videoTitle"`
+	Dialect      string `json:"dialect"`
+	Level        string `json:"level"`
+	Term         string `json:"term"`
+	Translation  string `json:"translation"`
+	Context      string `json:"context"`
+	TimestampSec int    `json:"timestampSec"`
+	InDeck       bool   `json:"inDeck"`
+	Status       string `json:"status"`
+}
+
+type updateVocabRequest struct {
+	Term         *string `json:"term"`
+	Translation  *string `json:"translation"`
+	Context      *string `json:"context"`
+	TimestampSec *int    `json:"timestampSec"`
+	InDeck       *bool   `json:"inDeck"`
+	Status       *string `json:"status"`
+}
+
+type addToDeckRequest struct {
+	IDs []string `json:"ids"`
+}
+
+func (h *VocabHandler) requireUserID(w http.ResponseWriter, r *http.Request) (string, bool) {
+	if h.Sessions == nil {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "Not authenticated"})
+		return "", false
+	}
+	userID, err := h.Sessions.UserIDFromRequest(r)
+	if err != nil {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "Not authenticated"})
+		return "", false
+	}
+	return userID, true
+}
+
+func parseVocabFilter(r *http.Request) (store.VocabFilter, error) {
+	q := r.URL.Query()
+	filter := store.VocabFilter{
+		VideoID: strings.TrimSpace(q.Get("videoId")),
+	}
+
+	if rawInDeck := strings.TrimSpace(q.Get("inDeck")); rawInDeck != "" {
+		parsed, err := strconv.ParseBool(rawInDeck)
+		if err != nil {
+			return filter, errors.New("inDeck must be 'true' or 'false'")
+		}
+		filter.InDeck = &parsed
+	}
+
+	if rawDialect := strings.ToLower(strings.TrimSpace(q.Get("dialect"))); rawDialect != "" {
+		if rawDialect != "nl" && rawDialect != "fl" {
+			return filter, errors.New("dialect must be 'nl' or 'fl'")
+		}
+		filter.Dialect = rawDialect
+	}
+
+	if rawStatus := strings.ToLower(strings.TrimSpace(q.Get("status"))); rawStatus != "" {
+		if !models.IsValidVocabStatus(rawStatus) {
+			return filter, errors.New("status must be 'new', 'learning', or 'known'")
+		}
+		filter.Status = rawStatus
+	}
+
+	return filter, nil
+}
+
+// ListVocab returns the authenticated user's saved vocabulary items, optionally filtered.
+func (h *VocabHandler) ListVocab(w http.ResponseWriter, r *http.Request) {
+	userID, ok := h.requireUserID(w, r)
+	if !ok {
+		return
+	}
+
+	filter, err := parseVocabFilter(r)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+
+	items, err := h.Store.ListVocab(r.Context(), userID, filter)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "Failed to load vocabulary"})
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+// CreateVocab saves a new vocabulary note for the authenticated user.
+func (h *VocabHandler) CreateVocab(w http.ResponseWriter, r *http.Request) {
+	userID, ok := h.requireUserID(w, r)
+	if !ok {
+		return
+	}
+
+	var req createVocabRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Invalid JSON body"})
+		return
+	}
+
+	videoID := strings.TrimSpace(req.VideoID)
+	term := strings.TrimSpace(req.Term)
+	if videoID == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "videoId is required"})
+		return
+	}
+	if term == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "term is required"})
+		return
+	}
+
+	dialect := strings.ToLower(strings.TrimSpace(req.Dialect))
+	if dialect != "" && dialect != "nl" && dialect != "fl" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "dialect must be 'nl' or 'fl'"})
+		return
+	}
+
+	statusVal := strings.ToLower(strings.TrimSpace(req.Status))
+	if statusVal == "" {
+		statusVal = models.VocabStatusNew
+	} else if !models.IsValidVocabStatus(statusVal) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "status must be 'new', 'learning', or 'known'"})
+		return
+	}
+
+	videoTitle := strings.TrimSpace(req.VideoTitle)
+	level := strings.ToUpper(strings.TrimSpace(req.Level))
+	if h.Videos != nil && (videoTitle == "" || dialect == "" || level == "") {
+		if video, err := h.Videos.GetVideo(r.Context(), videoID); err == nil && video != nil {
+			if videoTitle == "" {
+				videoTitle = video.Title
+			}
+			if dialect == "" {
+				dialect = video.Dialect
+			}
+			if level == "" {
+				level = video.Level
+			}
+		}
+	}
+
+	vocabID, err := auth.GenerateRandomHex(16)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "Failed to generate vocab ID"})
+		return
+	}
+
+	now := time.Now().UTC()
+	item := models.VocabItem{
+		ID:           vocabID,
+		UserID:       userID,
+		VideoID:      videoID,
+		VideoTitle:   videoTitle,
+		Dialect:      dialect,
+		Level:        level,
+		Term:         term,
+		Translation:  req.Translation,
+		Context:      req.Context,
+		TimestampSec: req.TimestampSec,
+		InDeck:       req.InDeck,
+		Status:       statusVal,
+		CreatedAt:    now,
+		UpdatedAt:    now,
+	}
+	store.NormalizeVocabItem(&item)
+
+	if err := h.Store.SaveVocab(r.Context(), item); err != nil {
+		if errors.Is(err, store.ErrInvalidVocab) {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Invalid vocabulary entry"})
+			return
+		}
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "Failed to save vocabulary"})
+		return
+	}
+
+	writeJSON(w, http.StatusCreated, map[string]any{"item": item})
+}
+
+// UpdateVocab applies partial updates to an existing vocabulary item owned by the user.
+func (h *VocabHandler) UpdateVocab(w http.ResponseWriter, r *http.Request) {
+	userID, ok := h.requireUserID(w, r)
+	if !ok {
+		return
+	}
+
+	vocabID := extractVocabID(r)
+	if vocabID == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Missing vocab ID"})
+		return
+	}
+
+	var req updateVocabRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Invalid JSON body"})
+		return
+	}
+
+	existing, err := h.Store.GetVocab(r.Context(), userID, vocabID)
+	if err != nil {
+		if errors.Is(err, store.ErrVocabNotFound) {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "Vocab item not found"})
+			return
+		}
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "Failed to load vocabulary"})
+		return
+	}
+
+	if req.Term != nil {
+		trimmed := strings.TrimSpace(*req.Term)
+		if trimmed == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "term cannot be empty"})
+			return
+		}
+		existing.Term = trimmed
+	}
+	if req.Translation != nil {
+		existing.Translation = *req.Translation
+	}
+	if req.Context != nil {
+		existing.Context = *req.Context
+	}
+	if req.TimestampSec != nil {
+		existing.TimestampSec = *req.TimestampSec
+	}
+	if req.InDeck != nil {
+		existing.InDeck = *req.InDeck
+	}
+	if req.Status != nil {
+		nextStatus := strings.ToLower(strings.TrimSpace(*req.Status))
+		if !models.IsValidVocabStatus(nextStatus) {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "status must be 'new', 'learning', or 'known'"})
+			return
+		}
+		existing.Status = nextStatus
+	}
+
+	existing.UpdatedAt = time.Now().UTC()
+	store.NormalizeVocabItem(existing)
+
+	if err := h.Store.SaveVocab(r.Context(), *existing); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "Failed to update vocabulary"})
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{"item": existing})
+}
+
+// AddToDeck bulk-promotes the given vocab IDs into the user's study deck.
+func (h *VocabHandler) AddToDeck(w http.ResponseWriter, r *http.Request) {
+	userID, ok := h.requireUserID(w, r)
+	if !ok {
+		return
+	}
+
+	var req addToDeckRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Invalid JSON body"})
+		return
+	}
+	if len(req.IDs) == 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "ids must not be empty"})
+		return
+	}
+
+	updated, err := h.Store.AddToDeck(r.Context(), userID, req.IDs, time.Now().UTC())
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "Failed to add vocabulary to study deck"})
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{"items": updated})
+}
+
+// DeleteVocab removes a vocabulary item owned by the authenticated user.
+func (h *VocabHandler) DeleteVocab(w http.ResponseWriter, r *http.Request) {
+	userID, ok := h.requireUserID(w, r)
+	if !ok {
+		return
+	}
+
+	vocabID := extractVocabID(r)
+	if vocabID == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Missing vocab ID"})
+		return
+	}
+
+	if err := h.Store.DeleteVocab(r.Context(), userID, vocabID); err != nil {
+		if errors.Is(err, store.ErrVocabNotFound) {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "Vocab item not found"})
+			return
+		}
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "Failed to delete vocabulary"})
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+// ExportVocab downloads the user's filtered vocabulary in CSV, TSV, or Anki-ready text format.
+func (h *VocabHandler) ExportVocab(w http.ResponseWriter, r *http.Request) {
+	userID, ok := h.requireUserID(w, r)
+	if !ok {
+		return
+	}
+
+	format := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("format")))
+	if format == "" {
+		format = "csv"
+	}
+	if format != "csv" && format != "tsv" && format != "anki" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "format must be 'csv', 'tsv', or 'anki'"})
+		return
+	}
+
+	filter, err := parseVocabFilter(r)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+
+	items, err := h.Store.ListVocab(r.Context(), userID, filter)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "Failed to export vocabulary"})
+		return
+	}
+
+	var payload []byte
+	var contentType string
+	var filename string
+
+	switch format {
+	case "csv":
+		payload, err = formatDelimitedVocab(items, ',')
+		contentType = "text/csv; charset=utf-8"
+		filename = "sapling-vocab.csv"
+	case "tsv":
+		payload, err = formatDelimitedVocab(items, '\t')
+		contentType = "text/tab-separated-values; charset=utf-8"
+		filename = "sapling-vocab.tsv"
+	case "anki":
+		payload = formatAnkiVocab(items)
+		contentType = "text/plain; charset=utf-8"
+		filename = "sapling-anki.txt"
+	}
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "Failed to format vocabulary export"})
+		return
+	}
+
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", filename))
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(payload)
+}
+
+func extractVocabID(r *http.Request) string {
+	id := r.PathValue("id")
+	if id == "" {
+		id = strings.TrimPrefix(r.URL.Path, "/api/vocab/")
+	}
+	return strings.TrimSpace(id)
+}
+
+func formatDelimitedVocab(items []models.VocabItem, comma rune) ([]byte, error) {
+	var buf bytes.Buffer
+	writer := csv.NewWriter(&buf)
+	writer.Comma = comma
+
+	header := []string{"Term", "Translation", "Context", "Dialect", "Level", "Video", "Timestamp", "Status", "InDeck"}
+	if err := writer.Write(header); err != nil {
+		return nil, err
+	}
+
+	for _, item := range items {
+		videoLabel := item.VideoTitle
+		if videoLabel == "" {
+			videoLabel = item.VideoID
+		}
+		row := []string{
+			item.Term,
+			item.Translation,
+			item.Context,
+			formatDialectLabel(item.Dialect),
+			item.Level,
+			videoLabel,
+			formatTimestamp(item.TimestampSec),
+			item.Status,
+			strconv.FormatBool(item.InDeck),
+		}
+		if err := writer.Write(row); err != nil {
+			return nil, err
+		}
+	}
+
+	writer.Flush()
+	if err := writer.Error(); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+func formatAnkiVocab(items []models.VocabItem) []byte {
+	var buf bytes.Buffer
+	buf.WriteString("#separator:tab\n")
+	buf.WriteString("#html:false\n")
+	buf.WriteString("#tags column:4\n")
+
+	for _, item := range items {
+		front := sanitizeAnkiField(item.Term)
+		back := sanitizeAnkiField(item.Translation)
+		if ctx := sanitizeAnkiField(item.Context); ctx != "" {
+			if back != "" {
+				back = back + " — " + ctx
+			} else {
+				back = ctx
+			}
+		}
+
+		source := sanitizeAnkiField(item.VideoTitle)
+		if source == "" {
+			source = sanitizeAnkiField(item.VideoID)
+		}
+		if item.TimestampSec > 0 || source != "" {
+			source = strings.TrimSpace(fmt.Sprintf("%s @ %s", source, formatTimestamp(item.TimestampSec)))
+		}
+
+		tags := buildAnkiTags(item)
+		buf.WriteString(fmt.Sprintf("%s\t%s\t%s\t%s\n", front, back, source, tags))
+	}
+
+	return buf.Bytes()
+}
+
+func buildAnkiTags(item models.VocabItem) string {
+	tags := []string{"sapling"}
+	switch strings.ToLower(item.Dialect) {
+	case "nl":
+		tags = append(tags, "dutch")
+	case "fl":
+		tags = append(tags, "flemish")
+	}
+	if lvl := strings.TrimSpace(item.Level); lvl != "" {
+		tags = append(tags, strings.ReplaceAll(lvl, " ", "_"))
+	}
+	return strings.Join(tags, " ")
+}
+
+func sanitizeAnkiField(value string) string {
+	replacer := strings.NewReplacer("\t", " ", "\r\n", " ", "\n", " ", "\r", " ")
+	return strings.TrimSpace(replacer.Replace(value))
+}
+
+func formatDialectLabel(dialect string) string {
+	switch strings.ToLower(strings.TrimSpace(dialect)) {
+	case "nl":
+		return "Dutch"
+	case "fl":
+		return "Flemish"
+	default:
+		return dialect
+	}
+}
+
+func formatTimestamp(seconds int) string {
+	if seconds < 0 {
+		seconds = 0
+	}
+	hours := seconds / 3600
+	minutes := (seconds % 3600) / 60
+	secs := seconds % 60
+	if hours > 0 {
+		return fmt.Sprintf("%d:%02d:%02d", hours, minutes, secs)
+	}
+	return fmt.Sprintf("%d:%02d", minutes, secs)
+}
