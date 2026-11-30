@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useAuth } from '../../components/AuthProvider';
 import VideoBadges from '../../components/VideoBadges';
 import VocabExportMenu from '../../components/VocabExportMenu';
+import FlashcardSession from './FlashcardSession';
 import {
   VocabItem,
   VocabStatus,
@@ -55,6 +56,9 @@ export default function VocabDeckView() {
   const [editTranslation, setEditTranslation] = useState('');
   const [editContext, setEditContext] = useState('');
   const [isSavingEdit, setIsSavingEdit] = useState(false);
+
+  // Flashcard session snapshot
+  const [studyCards, setStudyCards] = useState<VocabItem[] | null>(null);
 
   useEffect(() => {
     if (authLoading || !user) return;
@@ -231,6 +235,16 @@ export default function VocabDeckView() {
     );
   }
 
+  if (studyCards) {
+    return (
+      <FlashcardSession
+        initialCards={studyCards}
+        onMarkStatus={(item, status) => handlePatchItem(item, { status })}
+        onExit={() => setStudyCards(null)}
+      />
+    );
+  }
+
   return (
     <div className="max-w-5xl mx-auto py-8 px-4 space-y-6">
       {/* Header & Summary */}
@@ -253,6 +267,14 @@ export default function VocabDeckView() {
         </div>
 
         <div className="flex items-center gap-2 self-start sm:self-center">
+          <button
+            type="button"
+            disabled={filteredItems.length === 0}
+            onClick={() => setStudyCards(filteredItems)}
+            className="px-4 py-2 rounded-full bg-green-600 hover:bg-green-700 disabled:opacity-50 text-white text-xs font-semibold transition-colors cursor-pointer"
+          >
+            Study Flashcards ({filteredItems.length})
+          </button>
           <VocabExportMenu
             items={filteredItems}
             label={`Export (${filteredItems.length})`}
