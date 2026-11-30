@@ -1,48 +1,57 @@
 'use client';
 
-import { FormEvent, useEffect, useState } from 'react';
+import { FormEvent, useState } from 'react';
 import Link from 'next/link';
-import { useAuth } from '../../../components/AuthProvider';
 import { Video } from '../../../lib/videos';
-import {
-  VocabItem,
-  formatTimestamp,
-  loadGuestVocab,
-  saveGuestVocab,
-} from '../../../lib/vocab';
+import { VocabItem, formatTimestamp } from '../../../lib/vocab';
 
 interface VocabNotesPanelProps {
   video: Video;
+  notes: VocabItem[];
+  isLoadingNotes: boolean;
+  isAuthenticated: boolean;
+  authLoading: boolean;
+  error: string;
   currentTime: number;
   pauseWhileTyping: boolean;
   onTogglePauseWhileTyping: (enabled: boolean) => void;
   onSeekTo: (seconds: number) => void;
   onStartTyping?: () => void;
   onFinishTyping?: () => void;
-}
-
-function createLocalID(): string {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return crypto.randomUUID();
-  }
-  return `guest-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  onCreateNote: (input: {
+    term: string;
+    translation: string;
+    context: string;
+    timestampSec: number;
+  }) => Promise<void>;
+  onUpdateNote: (
+    id: string,
+    patch: { term: string; translation: string; context: string }
+  ) => Promise<void>;
+  onDeleteNote: (id: string) => Promise<void>;
+  onOpenReview: () => void;
 }
 
 /** Side panel for capturing, editing, and seeking to vocabulary notes while watching a video. */
 export default function VocabNotesPanel({
   video,
+  notes,
+  isLoadingNotes,
+  isAuthenticated,
+  authLoading,
+  error,
   currentTime,
   pauseWhileTyping,
   onTogglePauseWhileTyping,
   onSeekTo,
   onStartTyping,
   onFinishTyping,
+  onCreateNote,
+  onUpdateNote,
+  onDeleteNote,
+  onOpenReview,
 }: VocabNotesPanelProps) {
-  const { user, isLoading: authLoading } = useAuth();
-
-  const [notes, setNotes] = useState<VocabItem[]>([]);
-  const [isLoadingNotes, setIsLoadingNotes] = useState(true);
-  const [error, setError] = useState('');
+  const [localError, setLocalError] = useState('');
 
   // Add-note form state
   const [term, setTerm] = useState('');
@@ -57,50 +66,6 @@ export default function VocabNotesPanel({
   const [editTranslation, setEditTranslation] = useState('');
   const [editContext, setEditContext] = useState('');
   const [isSavingEdit, setIsSavingEdit] = useState(false);
-
-  useEffect(() => {
-    if (authLoading) return;
-
-    let cancelled = false;
-    const loadNotes = async () => {
-      if (!user) {
-        const guestItems = await Promise.resolve(loadGuestVocab(video.id));
-        if (!cancelled) {
-          setNotes(guestItems);
-          setIsLoadingNotes(false);
-        }
-        return;
-      }
-
-      try {
-        const response = await fetch(`/api/vocab?videoId=${encodeURIComponent(video.id)}`, {
-          credentials: 'include',
-          cache: 'no-store',
-        });
-        if (!response.ok) {
-          throw new Error('Failed to load vocab notes');
-        }
-        const data = (await response.json()) as { items?: VocabItem[] };
-        if (!cancelled) {
-          setNotes(data.items ?? []);
-          setError('');
-        }
-      } catch {
-        if (!cancelled) {
-          setError('Could not load saved notes for this video.');
-        }
-      } finally {
-        if (!cancelled) {
-          setIsLoadingNotes(false);
-        }
-      }
-    };
-
-    void loadNotes();
-    return () => {
-      cancelled = true;
-    };
-  }, [authLoading, user, video.id]);
 
   const effectiveTimestamp = capturedTime ?? Math.max(0, Math.floor(currentTime));
 
@@ -127,61 +92,24 @@ export default function VocabNotesPanel({
     const trimmedTerm = term.trim();
     if (!trimmedTerm) return;
 
-    setError('');
+    setLocalError('');
     setIsSubmitting(true);
     const timestampSec = capturedTime ?? Math.max(0, Math.floor(currentTime));
 
     try {
-      if (!user) {
-        const nowIso = new Date().toISOString();
-        const guestNote: VocabItem = {
-          id: createLocalID(),
-          videoId: video.id,
-          videoTitle: video.title,
-          dialect: video.dialect,
-          level: video.level,
-          term: trimmedTerm,
-          translation: translation.trim(),
-          context: context.trim(),
-          timestampSec,
-          inDeck: false,
-          status: 'new',
-          createdAt: nowIso,
-          updatedAt: nowIso,
-        };
-        const nextNotes = [guestNote, ...notes];
-        setNotes(nextNotes);
-        saveGuestVocab(video.id, nextNotes);
-      } else {
-        const response = await fetch('/api/vocab', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          credentials: 'include',
-          body: JSON.stringify({
-            videoId: video.id,
-            videoTitle: video.title,
-            dialect: video.dialect,
-            level: video.level,
-            term: trimmedTerm,
-            translation: translation.trim(),
-            context: context.trim(),
-            timestampSec,
-          }),
-        });
-        if (!response.ok) {
-          throw new Error('Failed to save note');
-        }
-        const data = (await response.json()) as { item: VocabItem };
-        setNotes((prev) => [data.item, ...prev]);
-      }
-
+      await onCreateNote({
+        term: trimmedTerm,
+        translation: translation.trim(),
+        context: context.trim(),
+        timestampSec,
+      });
       setTerm('');
       setTranslation('');
       setContext('');
       setCapturedTime(null);
       onFinishTyping?.();
     } catch {
-      setError('Failed to save note. Please try again.');
+      setLocalError('Failed to save note. Please try again.');
     } finally {
       setIsSubmitting(false);
     }
@@ -205,71 +133,32 @@ export default function VocabNotesPanel({
     const trimmedTerm = editTerm.trim();
     if (!trimmedTerm) return;
 
-    setError('');
+    setLocalError('');
     setIsSavingEdit(true);
-
     try {
-      if (!user) {
-        const nextNotes = notes.map((item) =>
-          item.id === id
-            ? {
-                ...item,
-                term: trimmedTerm,
-                translation: editTranslation.trim(),
-                context: editContext.trim(),
-                updatedAt: new Date().toISOString(),
-              }
-            : item
-        );
-        setNotes(nextNotes);
-        saveGuestVocab(video.id, nextNotes);
-      } else {
-        const response = await fetch(`/api/vocab/${encodeURIComponent(id)}`, {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          credentials: 'include',
-          body: JSON.stringify({
-            term: trimmedTerm,
-            translation: editTranslation.trim(),
-            context: editContext.trim(),
-          }),
-        });
-        if (!response.ok) {
-          throw new Error('Failed to update note');
-        }
-        const data = (await response.json()) as { item: VocabItem };
-        setNotes((prev) => prev.map((item) => (item.id === id ? data.item : item)));
-      }
+      await onUpdateNote(id, {
+        term: trimmedTerm,
+        translation: editTranslation.trim(),
+        context: editContext.trim(),
+      });
       cancelEditing();
     } catch {
-      setError('Could not update note.');
+      setLocalError('Could not update note.');
     } finally {
       setIsSavingEdit(false);
     }
   };
 
   const handleDeleteNote = async (id: string) => {
-    setError('');
+    setLocalError('');
     try {
-      if (!user) {
-        const nextNotes = notes.filter((item) => item.id !== id);
-        setNotes(nextNotes);
-        saveGuestVocab(video.id, nextNotes);
-        return;
-      }
-
-      const response = await fetch(`/api/vocab/${encodeURIComponent(id)}`, {
-        method: 'DELETE',
-        credentials: 'include',
-      });
-      if (!response.ok) {
-        throw new Error('Failed to delete note');
-      }
-      setNotes((prev) => prev.filter((item) => item.id !== id));
+      await onDeleteNote(id);
     } catch {
-      setError('Could not delete note.');
+      setLocalError('Could not delete note.');
     }
   };
+
+  const displayError = localError || error;
 
   return (
     <aside className="w-full lg:w-96 flex-shrink-0 bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-800 rounded-2xl p-4 shadow-sm flex flex-col max-h-[760px]">
@@ -294,7 +183,7 @@ export default function VocabNotesPanel({
       </div>
 
       {/* Guest Banner */}
-      {!authLoading && !user && (
+      {!authLoading && !isAuthenticated && (
         <div className="mt-3 rounded-xl border border-amber-200 dark:border-amber-900/60 bg-amber-50 dark:bg-amber-950/30 px-3 py-2.5 text-xs text-amber-900 dark:text-amber-200 flex items-center justify-between gap-2">
           <span>Notes saved locally in this browser.</span>
           <Link
@@ -366,9 +255,9 @@ export default function VocabNotesPanel({
         </div>
       </form>
 
-      {error && (
+      {displayError && (
         <p role="alert" className="mt-2 text-xs text-red-600 dark:text-red-400">
-          {error}
+          {displayError}
         </p>
       )}
 
@@ -491,6 +380,19 @@ export default function VocabNotesPanel({
           ))
         )}
       </div>
+
+      {/* Review CTA */}
+      {notes.length > 0 && (
+        <div className="pt-3 mt-3 border-t border-gray-100 dark:border-zinc-800">
+          <button
+            type="button"
+            onClick={onOpenReview}
+            className="w-full py-2 px-4 rounded-xl bg-gray-900 dark:bg-zinc-100 hover:bg-gray-800 dark:hover:bg-white text-white dark:text-zinc-900 text-xs font-semibold transition-colors cursor-pointer"
+          >
+            Finish &amp; Review Vocab ({notes.length})
+          </button>
+        </div>
+      )}
     </aside>
   );
 }
