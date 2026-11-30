@@ -41,6 +41,7 @@ func setupRoutes(
 	mux.HandleFunc("GET /api/vocab/lookup", lookupHandler.Lookup)
 	mux.HandleFunc("POST /api/vocab/deck", vocabHandler.AddToDeck)
 	mux.HandleFunc("GET /api/vocab/export", vocabHandler.ExportVocab)
+	mux.HandleFunc("POST /api/vocab/export", vocabHandler.ExportVocabFromBody)
 	mux.HandleFunc("PATCH /api/vocab/{id}", vocabHandler.UpdateVocab)
 	mux.HandleFunc("DELETE /api/vocab/{id}", vocabHandler.DeleteVocab)
 

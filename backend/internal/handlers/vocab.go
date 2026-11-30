@@ -334,7 +334,13 @@ func (h *VocabHandler) DeleteVocab(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
-// ExportVocab downloads the user's filtered vocabulary in CSV, TSV, or Anki-ready text format.
+type exportVocabRequest struct {
+	Format   string             `json:"format"`
+	DeckName string             `json:"deckName"`
+	Items    []models.VocabItem `json:"items"`
+}
+
+// ExportVocab downloads the user's filtered vocabulary in CSV, TSV, Anki text, or Anki .apkg format.
 func (h *VocabHandler) ExportVocab(w http.ResponseWriter, r *http.Request) {
 	userID, ok := h.requireUserID(w, r)
 	if !ok {
@@ -345,8 +351,8 @@ func (h *VocabHandler) ExportVocab(w http.ResponseWriter, r *http.Request) {
 	if format == "" {
 		format = "csv"
 	}
-	if format != "csv" && format != "tsv" && format != "anki" {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "format must be 'csv', 'tsv', or 'anki'"})
+	if !isSupportedExportFormat(format) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "format must be 'csv', 'tsv', 'anki', or 'apkg'"})
 		return
 	}
 
@@ -362,9 +368,60 @@ func (h *VocabHandler) ExportVocab(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if rawIDs := strings.TrimSpace(r.URL.Query().Get("ids")); rawIDs != "" {
+		wanted := make(map[string]struct{})
+		for _, id := range strings.Split(rawIDs, ",") {
+			if trimmed := strings.TrimSpace(id); trimmed != "" {
+				wanted[trimmed] = struct{}{}
+			}
+		}
+		if len(wanted) > 0 {
+			filtered := make([]models.VocabItem, 0, len(items))
+			for _, item := range items {
+				if _, ok := wanted[item.ID]; ok {
+					filtered = append(filtered, item)
+				}
+			}
+			items = filtered
+		}
+	}
+
+	writeVocabExport(w, format, r.URL.Query().Get("deckName"), items)
+}
+
+// ExportVocabFromBody generates an export file directly from the submitted items (supports guests and selected subsets).
+func (h *VocabHandler) ExportVocabFromBody(w http.ResponseWriter, r *http.Request) {
+	var req exportVocabRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Invalid JSON body"})
+		return
+	}
+
+	format := strings.ToLower(strings.TrimSpace(req.Format))
+	if format == "" {
+		format = "apkg"
+	}
+	if !isSupportedExportFormat(format) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "format must be 'csv', 'tsv', 'anki', or 'apkg'"})
+		return
+	}
+	if len(req.Items) == 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "items must not be empty"})
+		return
+	}
+
+	writeVocabExport(w, format, req.DeckName, req.Items)
+}
+
+func isSupportedExportFormat(format string) bool {
+	return format == "csv" || format == "tsv" || format == "anki" || format == "apkg"
+}
+
+func writeVocabExport(w http.ResponseWriter, format, deckName string, items []models.VocabItem) {
 	var payload []byte
 	var contentType string
 	var filename string
+	var err error
 
 	switch format {
 	case "csv":
@@ -379,6 +436,10 @@ func (h *VocabHandler) ExportVocab(w http.ResponseWriter, r *http.Request) {
 		payload = formatAnkiVocab(items)
 		contentType = "text/plain; charset=utf-8"
 		filename = "sapling-anki.txt"
+	case "apkg":
+		payload, err = BuildAnkiPackage(deckName, items, time.Now().UTC())
+		contentType = "application/octet-stream"
+		filename = "sapling-vocab.apkg"
 	}
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "Failed to format vocabulary export"})

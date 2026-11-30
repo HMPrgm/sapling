@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { VocabItem } from '../lib/vocab';
 import {
+  downloadAnkiPackage,
   downloadTextFile,
   formatAnkiVocab,
   formatClipboardVocab,
@@ -59,7 +60,7 @@ export default function VocabExportMenu({
     }
   };
 
-  const handleDownload = (format: 'csv' | 'tsv' | 'anki') => {
+  const handleDownload = async (format: 'csv' | 'tsv' | 'anki' | 'apkg') => {
     setIsOpen(false);
     if (items.length === 0) return;
 
@@ -77,13 +78,20 @@ export default function VocabExportMenu({
         'text/tab-separated-values;charset=utf-8'
       );
       showFeedback('TSV downloaded');
-    } else {
+    } else if (format === 'anki') {
       downloadTextFile(
         formatAnkiVocab(items),
         `${filenamePrefix}-anki.txt`,
         'text/plain;charset=utf-8'
       );
       showFeedback('Anki .txt downloaded');
+    } else {
+      try {
+        await downloadAnkiPackage(items, filenamePrefix);
+        showFeedback('Anki .apkg downloaded');
+      } catch {
+        onError?.('Could not generate Anki .apkg package.');
+      }
     }
   };
 
@@ -133,7 +141,7 @@ export default function VocabExportMenu({
           <button
             type="button"
             role="menuitem"
-            onClick={() => handleDownload('csv')}
+            onClick={() => void handleDownload('csv')}
             className="w-full text-left px-3.5 py-2 text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-zinc-700/60 cursor-pointer"
           >
             Download CSV (.csv)
@@ -141,7 +149,7 @@ export default function VocabExportMenu({
           <button
             type="button"
             role="menuitem"
-            onClick={() => handleDownload('tsv')}
+            onClick={() => void handleDownload('tsv')}
             className="w-full text-left px-3.5 py-2 text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-zinc-700/60 cursor-pointer"
           >
             Download TSV (.tsv)
@@ -149,10 +157,18 @@ export default function VocabExportMenu({
           <button
             type="button"
             role="menuitem"
-            onClick={() => handleDownload('anki')}
+            onClick={() => void handleDownload('anki')}
             className="w-full text-left px-3.5 py-2 font-medium text-green-700 dark:text-green-400 hover:bg-gray-50 dark:hover:bg-zinc-700/60 cursor-pointer"
           >
             Download Anki cards (.txt)
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => void handleDownload('apkg')}
+            className="w-full text-left px-3.5 py-2 font-semibold text-green-700 dark:text-green-400 hover:bg-gray-50 dark:hover:bg-zinc-700/60 cursor-pointer"
+          >
+            Download Anki package (.apkg)
           </button>
         </div>
       )}

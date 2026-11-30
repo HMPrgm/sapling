@@ -117,8 +117,7 @@ export function formatAnkiVocab(items: VocabItem[]): string {
   return lines.join('\n') + '\n';
 }
 
-export function downloadTextFile(content: string, filename: string, mimeType: string): void {
-  const blob = new Blob([content], { type: mimeType });
+export function downloadBlobFile(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement('a');
   anchor.href = url;
@@ -127,4 +126,30 @@ export function downloadTextFile(content: string, filename: string, mimeType: st
   anchor.click();
   document.body.removeChild(anchor);
   URL.revokeObjectURL(url);
+}
+
+export function downloadTextFile(content: string, filename: string, mimeType: string): void {
+  downloadBlobFile(new Blob([content], { type: mimeType }), filename);
+}
+
+export async function downloadAnkiPackage(
+  items: VocabItem[],
+  filenamePrefix = 'sapling-vocab',
+  deckName = 'Sapling'
+): Promise<void> {
+  const response = await fetch('/api/vocab/export', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    body: JSON.stringify({
+      format: 'apkg',
+      deckName,
+      items,
+    }),
+  });
+  if (!response.ok) {
+    throw new Error('Failed to generate Anki .apkg package');
+  }
+  const blob = await response.blob();
+  downloadBlobFile(blob, `${filenamePrefix}.apkg`);
 }

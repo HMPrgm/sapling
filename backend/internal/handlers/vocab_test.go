@@ -114,6 +114,7 @@ func newVocabTestMux(t *testing.T) (*http.ServeMux, *auth.SessionManager, *memor
 	mux.HandleFunc("POST /api/vocab", h.CreateVocab)
 	mux.HandleFunc("POST /api/vocab/deck", h.AddToDeck)
 	mux.HandleFunc("GET /api/vocab/export", h.ExportVocab)
+	mux.HandleFunc("POST /api/vocab/export", h.ExportVocabFromBody)
 	mux.HandleFunc("PATCH /api/vocab/{id}", h.UpdateVocab)
 	mux.HandleFunc("DELETE /api/vocab/{id}", h.DeleteVocab)
 	return mux, sessions, vocabStore
@@ -350,5 +351,29 @@ func TestVocabExportFormats(t *testing.T) {
 	mux.ServeHTTP(badRec, badReq)
 	if badRec.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 for invalid export format, got %d", badRec.Code)
+	}
+
+	// GET .apkg
+	apkgReq := httptest.NewRequest(http.MethodGet, "/api/vocab/export?format=apkg", nil)
+	apkgReq.AddCookie(cookie)
+	apkgRec := httptest.NewRecorder()
+	mux.ServeHTTP(apkgRec, apkgReq)
+	if apkgRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for apkg GET, got %d: %s", apkgRec.Code, apkgRec.Body.String())
+	}
+	if !bytes.HasPrefix(apkgRec.Body.Bytes(), []byte("PK")) {
+		t.Fatalf("expected ZIP signature PK in .apkg response")
+	}
+
+	// POST .apkg (works for guest / selected items)
+	postBody := `{"format":"apkg","deckName":"Custom Deck","items":[{"id":"x1","videoId":"ZjxhGCbznis","dialect":"nl","level":"B1","term":"fiets","translation":"bicycle","timestampSec":10}]}`
+	postReq := httptest.NewRequest(http.MethodPost, "/api/vocab/export", strings.NewReader(postBody))
+	postRec := httptest.NewRecorder()
+	mux.ServeHTTP(postRec, postReq)
+	if postRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for apkg POST, got %d: %s", postRec.Code, postRec.Body.String())
+	}
+	if !bytes.HasPrefix(postRec.Body.Bytes(), []byte("PK")) {
+		t.Fatalf("expected ZIP signature PK in POST .apkg response")
 	}
 }
