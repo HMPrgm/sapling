@@ -1,7 +1,9 @@
 "use client";
 
-import { lazy, Suspense, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useImperativeHandle, useRef, useState, useSyncExternalStore } from 'react';
+import type { Ref } from 'react';
 import type { Config } from 'react-player/types';
+import { formatTimestamp } from '../../../lib/vocab';
 
 const ReactPlayer = lazy(() => import('react-player'));
 
@@ -10,27 +12,48 @@ const HIDE_CONTROLS_DELAY_MS = 3000;
 
 const emptySubscribe = () => () => {};
 
-function formatTime(seconds: number): string {
-  if (!Number.isFinite(seconds) || seconds < 0) return '0:00';
-  const totalSeconds = Math.floor(seconds);
-  const hours = Math.floor(totalSeconds / 3600);
-  const minutes = Math.floor((totalSeconds % 3600) / 60);
-  const secs = totalSeconds % 60;
-  const paddedSecs = String(secs).padStart(2, '0');
-  if (hours > 0) {
-    return `${hours}:${String(minutes).padStart(2, '0')}:${paddedSecs}`;
-  }
-  return `${minutes}:${paddedSecs}`;
+export interface VideoPlayerHandle {
+  getCurrentTime: () => number;
+  seekTo: (seconds: number, autoPlay?: boolean) => void;
+  pause: () => void;
+  play: () => void;
+  isPlaying: () => boolean;
 }
 
-export default function VideoPlayer({ videoUrl }: { videoUrl: string }) {
-  return <VideoPlayerContent key={videoUrl} videoUrl={videoUrl} />;
+interface VideoPlayerProps {
+  videoUrl: string;
+  controllerRef?: Ref<VideoPlayerHandle>;
+  onTimeChange?: (seconds: number) => void;
+  onEnded?: () => void;
 }
 
-function VideoPlayerContent({ videoUrl }: { videoUrl: string }) {
+export default function VideoPlayer({
+  videoUrl,
+  controllerRef,
+  onTimeChange,
+  onEnded,
+}: VideoPlayerProps) {
+  return (
+    <VideoPlayerContent
+      key={videoUrl}
+      videoUrl={videoUrl}
+      controllerRef={controllerRef}
+      onTimeChange={onTimeChange}
+      onEnded={onEnded}
+    />
+  );
+}
+
+function VideoPlayerContent({
+  videoUrl,
+  controllerRef,
+  onTimeChange,
+  onEnded,
+}: VideoPlayerProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const playerRef = useRef<HTMLVideoElement | null>(null);
   const hideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const currentTimeRef = useRef(0);
 
   const isClient = useSyncExternalStore(
     emptySubscribe,
@@ -88,25 +111,29 @@ function VideoPlayerContent({ videoUrl }: { videoUrl: string }) {
       const player = playerRef.current;
       if (!player || isSeeking) return;
       if (Number.isFinite(player.currentTime)) {
+        currentTimeRef.current = player.currentTime;
         setCurrentTime(player.currentTime);
+        onTimeChange?.(player.currentTime);
       }
       if (Number.isFinite(player.duration) && player.duration > 0) {
         setDuration(player.duration);
       }
     }, 250);
     return () => clearInterval(timer);
-  }, [isPlaying, isSeeking]);
+  }, [isPlaying, isSeeking, onTimeChange]);
 
   const syncTimeAndDuration = useCallback(() => {
     const player = playerRef.current;
     if (!player) return;
     if (!isSeeking && Number.isFinite(player.currentTime)) {
+      currentTimeRef.current = player.currentTime;
       setCurrentTime(player.currentTime);
+      onTimeChange?.(player.currentTime);
     }
     if (Number.isFinite(player.duration) && player.duration > 0) {
       setDuration(player.duration);
     }
-  }, [isSeeking]);
+  }, [isSeeking, onTimeChange]);
 
   const togglePlay = () => {
     const player = playerRef.current;
@@ -119,15 +146,44 @@ function VideoPlayerContent({ videoUrl }: { videoUrl: string }) {
     }
   };
 
-  const seekTo = (nextTime: number) => {
+  const seekTo = useCallback((nextTime: number, autoPlay = false) => {
     const player = playerRef.current;
     const clamped = Math.max(0, duration > 0 ? Math.min(nextTime, duration) : nextTime);
+    currentTimeRef.current = clamped;
     setCurrentTime(clamped);
+    onTimeChange?.(clamped);
     if (player) {
       player.currentTime = clamped;
+      if (autoPlay && player.paused) {
+        void player.play();
+      }
     }
     showControlsTemporarily();
-  };
+  }, [duration, onTimeChange, showControlsTemporarily]);
+
+  useImperativeHandle(controllerRef, () => ({
+    getCurrentTime: () => {
+      const player = playerRef.current;
+      if (player && Number.isFinite(player.currentTime)) {
+        return player.currentTime;
+      }
+      return currentTimeRef.current;
+    },
+    seekTo: (seconds: number, autoPlay = false) => seekTo(seconds, autoPlay),
+    pause: () => {
+      const player = playerRef.current;
+      if (player && !player.paused) {
+        player.pause();
+      }
+    },
+    play: () => {
+      const player = playerRef.current;
+      if (player && player.paused) {
+        void player.play();
+      }
+    },
+    isPlaying: () => Boolean(playerRef.current && !playerRef.current.paused),
+  }), [seekTo]);
 
   const handleSeekInput = (value: number) => {
     setIsSeeking(true);
@@ -239,7 +295,7 @@ function VideoPlayerContent({ videoUrl }: { videoUrl: string }) {
               setIsPlaying(false);
               clearHideTimer();
               setIsActivityVisible(true);
-              console.log('Video finished playing!');
+              onEnded?.();
             }}
             onVolumeChange={() => {
               const player = playerRef.current;
@@ -288,7 +344,7 @@ function VideoPlayerContent({ videoUrl }: { videoUrl: string }) {
         {/* Timeline scrubber */}
         <div className="flex items-center gap-3">
           <span className="text-xs font-mono text-zinc-200 tabular-nums min-w-[40px]">
-            {formatTime(currentTime)}
+            {formatTimestamp(currentTime)}
           </span>
           <input
             type="range"
@@ -308,7 +364,7 @@ function VideoPlayerContent({ videoUrl }: { videoUrl: string }) {
             className="w-full h-1.5 rounded-lg appearance-none cursor-pointer accent-green-500 disabled:opacity-50 disabled:cursor-not-allowed"
           />
           <span className="text-xs font-mono text-zinc-300 tabular-nums min-w-[40px] text-right">
-            {formatTime(duration)}
+            {formatTimestamp(duration)}
           </span>
         </div>
 
