@@ -304,8 +304,14 @@ function VocabReviewDialogContent({
           )}
 
           {statusMessage && (
-            <div className="rounded-xl border border-green-200 dark:border-green-900/60 bg-green-50 dark:bg-green-950/30 px-4 py-2.5 text-xs text-green-800 dark:text-green-200">
-              {statusMessage}
+            <div className="rounded-xl border border-green-200 dark:border-green-900/60 bg-green-50 dark:bg-green-950/30 px-4 py-2.5 text-xs text-green-800 dark:text-green-200 flex items-center justify-between gap-2">
+              <span>{statusMessage}</span>
+              <Link
+                href="/vocab"
+                className="font-semibold text-green-700 dark:text-green-300 hover:underline whitespace-nowrap"
+              >
+                Open Study Deck →
+              </Link>
             </div>
           )}
 

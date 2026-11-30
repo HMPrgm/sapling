@@ -12,6 +12,7 @@ import {
   addVocabToDeck,
   createVocabNote,
   deleteVocabNote,
+  fetchUserVocab,
   loadGuestVocab,
   updateVocabNote,
 } from '../../../lib/vocab';
@@ -69,16 +70,9 @@ export default function SingleVideoView({ videoId }: { videoId: string }) {
       }
 
       try {
-        const response = await fetch(`/api/vocab?videoId=${encodeURIComponent(videoId)}`, {
-          credentials: 'include',
-          cache: 'no-store',
-        });
-        if (!response.ok) {
-          throw new Error('Failed to load vocab notes');
-        }
-        const data = (await response.json()) as { items?: VocabItem[] };
+        const items = await fetchUserVocab(videoId);
         if (!cancelled) {
-          setNotes(data.items ?? []);
+          setNotes(items);
           setNotesError('');
         }
       } catch {

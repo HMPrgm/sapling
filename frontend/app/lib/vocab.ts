@@ -64,6 +64,19 @@ function createLocalID(): string {
   return `guest-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
+export async function fetchUserVocab(videoId?: string): Promise<VocabItem[]> {
+  const query = videoId ? `?videoId=${encodeURIComponent(videoId)}` : '';
+  const response = await fetch(`/api/vocab${query}`, {
+    credentials: 'include',
+    cache: 'no-store',
+  });
+  if (!response.ok) {
+    throw new Error('Failed to load vocabulary');
+  }
+  const data = (await response.json()) as { items?: VocabItem[] };
+  return data.items ?? [];
+}
+
 export async function createVocabNote(params: {
   isAuthenticated: boolean;
   video: Video;
