@@ -1,12 +1,18 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import VideoPlayer, { VideoPlayerHandle } from './VideoPlayer';
 import VocabNotesPanel from './VocabNotesPanel';
 import VocabReviewModal from './VocabReviewModal';
 import VideoBadges from '../../../components/VideoBadges';
 import { useAuth } from '../../../components/AuthProvider';
 import { Video, formatVideoDate, formatViews } from '../../../lib/videos';
+import {
+  DEFAULT_USER_SETTINGS,
+  fetchUserSettings,
+  loadLocalUserSettings,
+  subscribeLocalUserSettings,
+} from '../../../lib/settings';
 import {
   VocabItem,
   addVocabToDeck,
@@ -22,10 +28,21 @@ export default function SingleVideoView({ videoId }: { videoId: string }) {
   const playerControllerRef = useRef<VideoPlayerHandle | null>(null);
   const autoPausedRef = useRef(false);
 
+  const userSettings = useSyncExternalStore(
+    subscribeLocalUserSettings,
+    loadLocalUserSettings,
+    () => DEFAULT_USER_SETTINGS
+  );
   const [video, setVideo] = useState<Video | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [currentTime, setCurrentTime] = useState(0);
-  const [pauseWhileTyping, setPauseWhileTyping] = useState(true);
+  const [pauseOverride, setPauseOverride] = useState<boolean | null>(null);
+  const pauseWhileTyping = pauseOverride ?? userSettings.pauseWhileTyping;
+
+  useEffect(() => {
+    if (authLoading || !user) return;
+    void fetchUserSettings().catch(() => {});
+  }, [authLoading, user]);
 
   const [notes, setNotes] = useState<VocabItem[]>([]);
   const [isLoadingNotes, setIsLoadingNotes] = useState(true);
@@ -250,7 +267,7 @@ export default function SingleVideoView({ videoId }: { videoId: string }) {
           error={notesError}
           currentTime={currentTime}
           pauseWhileTyping={pauseWhileTyping}
-          onTogglePauseWhileTyping={setPauseWhileTyping}
+          onTogglePauseWhileTyping={setPauseOverride}
           onSeekTo={handleSeekTo}
           onStartTyping={handleStartTyping}
           onFinishTyping={handleFinishTyping}

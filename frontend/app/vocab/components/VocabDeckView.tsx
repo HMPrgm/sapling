@@ -5,10 +5,12 @@ import Link from 'next/link';
 import { useAuth } from '../../components/AuthProvider';
 import VideoBadges from '../../components/VideoBadges';
 import VocabExportMenu from '../../components/VocabExportMenu';
+import StudySettingsModal from '../../components/StudySettingsModal';
 import { splitClozeSentence } from '../../lib/vocabExport';
 import {
   ClozeFrontHint,
   DEFAULT_USER_SETTINGS,
+  applyDailyDueLimits,
   fetchUserSettings,
   loadLocalUserSettings,
   subscribeLocalUserSettings,
@@ -92,6 +94,7 @@ export default function VocabDeckView() {
     cards: VocabItem[];
     mode: StudyMode;
   } | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [previewsById, setPreviewsById] = useState<Record<string, RatingPreviewMap>>({});
   const [reviewStats, setReviewStats] = useState<ReviewStats | undefined>(undefined);
 
@@ -181,14 +184,19 @@ export default function VocabDeckView() {
     [items]
   );
   const knownCount = useMemo(() => items.filter((i) => i.status === 'known').length, [items]);
-  const dueFilteredItems = useMemo(
+  const rawDueFilteredItems = useMemo(
     () => sortDueVocabItems(filteredItems.filter((item) => isVocabItemDue(item))),
     [filteredItems]
   );
-  const dueQueueCounts: DueQueueCounts = useMemo(
-    () => countQueueBuckets(filteredItems),
-    [filteredItems]
+  const dueFilteredItems = useMemo(
+    () => applyDailyDueLimits(rawDueFilteredItems, reviewStats, userSettings),
+    [rawDueFilteredItems, reviewStats, userSettings]
   );
+  const dueQueueCounts: DueQueueCounts = useMemo(
+    () => countQueueBuckets(dueFilteredItems),
+    [dueFilteredItems]
+  );
+  const isDailyLimitReached = rawDueFilteredItems.length > 0 && dueFilteredItems.length === 0;
 
   const hasActiveFilters =
     searchQuery.trim() !== '' ||
@@ -397,7 +405,9 @@ export default function VocabDeckView() {
           >
             {dueFilteredItems.length > 0
               ? `Study Due Cards (${dueFilteredItems.length})`
-              : 'All Caught Up (0 due)'}
+              : isDailyLimitReached
+                ? 'Daily Limit Reached (0 due)'
+                : 'All Caught Up (0 due)'}
           </button>
           <button
             type="button"
@@ -415,6 +425,14 @@ export default function VocabDeckView() {
             openDirection="down"
             onError={setError}
           />
+          <button
+            type="button"
+            onClick={() => setSettingsOpen(true)}
+            aria-label="Open study settings"
+            className="px-3.5 py-2 rounded-full border border-gray-300 dark:border-zinc-600 hover:bg-gray-50 dark:hover:bg-zinc-800 text-gray-700 dark:text-gray-200 text-xs font-medium transition-colors cursor-pointer"
+          >
+            Settings
+          </button>
         </div>
       </section>
 
@@ -792,6 +810,8 @@ export default function VocabDeckView() {
           })}
         </div>
       )}
+
+      <StudySettingsModal isOpen={settingsOpen} onClose={() => setSettingsOpen(false)} />
     </div>
   );
 }

@@ -119,6 +119,14 @@ export default function Header({ searchQuery, onSearchChange }: HeaderProps) {
             >
               Study Deck
             </Link>
+            <Link
+              href="/settings"
+              aria-label="Study settings"
+              title="Study settings"
+              className="hidden sm:inline-flex items-center px-2.5 py-1.5 rounded-full text-xs font-medium text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-zinc-800 transition-colors"
+            >
+              Settings
+            </Link>
             <button
               type="button"
               onClick={() => setMenuOpen((prev) => !prev)}
@@ -155,6 +163,13 @@ export default function Header({ searchQuery, onSearchChange }: HeaderProps) {
                 >
                   Profile
                 </Link>
+                <Link
+                  href="/settings"
+                  onClick={() => setMenuOpen(false)}
+                  className="block w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-zinc-700/60 transition-colors"
+                >
+                  Settings
+                </Link>
                 <button
                   type="button"
                   onClick={handleLogout}
@@ -167,6 +182,12 @@ export default function Header({ searchQuery, onSearchChange }: HeaderProps) {
           </>
         ) : (
           <div className="flex items-center gap-2">
+            <Link
+              href="/settings"
+              className="hidden sm:inline-flex px-3 py-1.5 text-sm font-medium rounded-full text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-zinc-800 transition-colors"
+            >
+              Settings
+            </Link>
             <Link
               href="/login"
               className="px-3.5 py-1.5 text-sm font-medium rounded-full text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-zinc-800 transition-colors"

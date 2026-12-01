@@ -1,4 +1,4 @@
-import { CardMode, saveCardModePreference } from './vocab';
+import { CardMode, ReviewStats, VocabItem, saveCardModePreference } from './vocab';
 
 export type ClozeFrontHint =
   | 'sentence_translation'
@@ -212,4 +212,28 @@ export async function updateUserSettings(
   }
   const data = (await res.json()) as { settings?: Partial<UserSettings> };
   return saveLocalUserSettings(normalizeUserSettings(data.settings));
+}
+
+/** Caps a sorted due queue according to remaining dailyNewLimit and dailyReviewLimit quotas. */
+export function applyDailyDueLimits(
+  sortedDueItems: VocabItem[],
+  stats: ReviewStats | undefined,
+  settings: Pick<UserSettings, 'dailyNewLimit' | 'dailyReviewLimit'>
+): VocabItem[] {
+  const remainingNew = Math.max(0, settings.dailyNewLimit - (stats?.todayNew ?? 0));
+  const remainingTotal = Math.max(0, settings.dailyReviewLimit - (stats?.todayReviews ?? 0));
+  if (remainingTotal === 0) return [];
+
+  const capped: VocabItem[] = [];
+  let newCount = 0;
+  for (const item of sortedDueItems) {
+    if (capped.length >= remainingTotal) break;
+    const isNew = (item.cardState || 'new') === 'new';
+    if (isNew) {
+      if (newCount >= remainingNew) continue;
+      newCount += 1;
+    }
+    capped.push(item);
+  }
+  return capped;
 }
