@@ -61,17 +61,21 @@ type addToDeckRequest struct {
 	IDs []string `json:"ids"`
 }
 
-func (h *VocabHandler) requireUserID(w http.ResponseWriter, r *http.Request) (string, bool) {
-	if h.Sessions == nil {
+func requireSessionUserID(w http.ResponseWriter, r *http.Request, sessions *auth.SessionManager) (string, bool) {
+	if sessions == nil {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "Not authenticated"})
 		return "", false
 	}
-	userID, err := h.Sessions.UserIDFromRequest(r)
+	userID, err := sessions.UserIDFromRequest(r)
 	if err != nil {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "Not authenticated"})
 		return "", false
 	}
 	return userID, true
+}
+
+func (h *VocabHandler) requireUserID(w http.ResponseWriter, r *http.Request) (string, bool) {
+	return requireSessionUserID(w, r, h.Sessions)
 }
 
 func parseVocabFilter(r *http.Request) (store.VocabFilter, error) {

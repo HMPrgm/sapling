@@ -31,6 +31,7 @@ func setupRoutes(
 	authHandler *handlers.AuthHandler,
 	vocabHandler *handlers.VocabHandler,
 	lookupHandler *handlers.LookupHandler,
+	settingsHandler *handlers.SettingsHandler,
 ) {
 	mux.HandleFunc("GET /api/videos", videoHandler.GetVideos)
 	mux.HandleFunc("POST /api/videos", videoHandler.AddVideo)
@@ -45,6 +46,9 @@ func setupRoutes(
 	mux.HandleFunc("PATCH /api/vocab/{id}", vocabHandler.UpdateVocab)
 	mux.HandleFunc("POST /api/vocab/{id}/review", vocabHandler.ReviewVocab)
 	mux.HandleFunc("DELETE /api/vocab/{id}", vocabHandler.DeleteVocab)
+
+	mux.HandleFunc("GET /api/settings", settingsHandler.GetSettings)
+	mux.HandleFunc("PATCH /api/settings", settingsHandler.PatchSettings)
 
 	mux.HandleFunc("POST /api/auth/logout", authHandler.Logout)
 	mux.HandleFunc("GET /api/auth/me", authHandler.Me)
@@ -91,6 +95,7 @@ func main() {
 	userStore := store.NewFirestoreUserStore(fsClient)
 	vocabStore := store.NewFirestoreVocabStore(fsClient)
 	reviewStatsStore := store.NewFirestoreReviewStatsStore(fsClient)
+	settingsStore := store.NewFirestoreSettingsStore(fsClient)
 	sessionManager := auth.NewSessionManager(os.Getenv("SESSION_SECRET"))
 	googleOAuth := handlers.NewGoogleOAuthClient(
 		os.Getenv("GOOGLE_CLIENT_ID"),
@@ -106,6 +111,7 @@ func main() {
 	vocabHandler := handlers.NewVocabHandler(vocabStore, videoStore, sessionManager)
 	vocabHandler.Stats = reviewStatsStore
 	lookupHandler := handlers.NewLookupHandler()
+	settingsHandler := handlers.NewSettingsHandler(settingsStore, sessionManager)
 
 	seedCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
@@ -114,7 +120,7 @@ func main() {
 	}
 
 	mux := http.NewServeMux()
-	setupRoutes(mux, videoHandler, authHandler, vocabHandler, lookupHandler)
+	setupRoutes(mux, videoHandler, authHandler, vocabHandler, lookupHandler, settingsHandler)
 
 	port := os.Getenv("PORT")
 	if port == "" {
