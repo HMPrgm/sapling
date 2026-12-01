@@ -182,7 +182,15 @@ func BuildClozeText(term, context, translation string) string {
 		return fmt.Sprintf("{{c1::%s}}", trimmedTerm)
 	}
 
-	pattern := regexp.MustCompile("(?i)" + regexp.QuoteMeta(trimmedTerm))
+	words := strings.Fields(trimmedTerm)
+	if len(words) == 0 {
+		return trimmedCtx
+	}
+	quotedWords := make([]string, len(words))
+	for i, w := range words {
+		quotedWords[i] = regexp.QuoteMeta(w)
+	}
+	pattern := regexp.MustCompile(`(?i)` + strings.Join(quotedWords, `\s+`))
 	matches := pattern.FindAllStringIndex(trimmedCtx, -1)
 	chosenStart, chosenEnd := -1, -1
 

@@ -238,14 +238,24 @@ export interface ClozeSentenceParts {
   matchedInSentence: boolean;
 }
 
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
 /** Splits a sentence around the best whole-word (or fallback substring) match of `term` for cloze masking. */
 export function splitClozeSentence(term: string, context?: string): ClozeSentenceParts | null {
   const trimmedTerm = term.trim();
   const trimmedCtx = (context || '').trim();
   if (!trimmedTerm || !trimmedCtx) return null;
 
-  const escaped = trimmedTerm.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const matches = Array.from(trimmedCtx.matchAll(new RegExp(escaped, 'gi')));
+  const phrasePattern = trimmedTerm
+    .split(/\s+/)
+    .filter(Boolean)
+    .map(escapeRegExp)
+    .join('\\s+');
+  if (!phrasePattern) return null;
+
+  const matches = Array.from(trimmedCtx.matchAll(new RegExp(phrasePattern, 'giu')));
   const chosen =
     matches.find((m) => {
       const idx = m.index ?? -1;

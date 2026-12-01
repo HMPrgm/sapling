@@ -138,6 +138,20 @@ func TestBuildClozeText(t *testing.T) {
 			want:        "Ik heb geen auto maar {{c1::een}} fiets.",
 		},
 		{
+			name:        "multi-word phrase with irregular spacing and case difference",
+			term:        "af en toe",
+			context:     "Af  en toe drink ik koffie.",
+			translation: "every now and then",
+			want:        "{{c1::Af  en toe}} drink ik koffie.",
+		},
+		{
+			name:        "multi-word phrase respects outer word boundaries",
+			term:        "op tijd",
+			context:     "Het stoptijdenbord was op tijd zichtbaar.",
+			translation: "on time",
+			want:        "Het stoptijdenbord was {{c1::op tijd}} zichtbaar.",
+		},
+		{
 			name:        "fallback when conjugated word not literally in sentence",
 			term:        "gaan",
 			context:     "Hij ging naar huis.",

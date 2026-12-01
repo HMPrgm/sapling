@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useAuth } from '../../components/AuthProvider';
 import VideoBadges from '../../components/VideoBadges';
 import VocabExportMenu from '../../components/VocabExportMenu';
+import { splitClozeSentence } from '../../lib/vocabExport';
 import FlashcardSession, { CardModeToggle, StudyMode } from './FlashcardSession';
 import {
   CardMode,
@@ -543,6 +544,10 @@ export default function VocabDeckView() {
       ) : (
         <div className="space-y-3">
           {filteredItems.map((item) => {
+            const clozeParts = item.context
+              ? splitClozeSentence(item.term, item.context)
+              : null;
+            const hasContextSentence = Boolean(item.context?.trim());
             const dueBadge = formatDueBadge(item);
             const dueBadgeClass = !dueBadge.isDue
               ? 'bg-gray-100 dark:bg-zinc-800 text-gray-600 dark:text-gray-400'
@@ -633,6 +638,22 @@ export default function VocabDeckView() {
                             In Deck
                           </span>
                         )}
+                        {preferredCardMode === 'cloze' &&
+                          (hasContextSentence ? (
+                            <span
+                              title="Studies as an inline Cloze deletion card"
+                              className="text-[11px] font-medium px-2 py-0.5 rounded bg-sky-100/80 dark:bg-sky-900/30 text-sky-700 dark:text-sky-300"
+                            >
+                              Cloze
+                            </span>
+                          ) : (
+                            <span
+                              title="No saved sentence yet — falls back to Basic card during study"
+                              className="text-[11px] font-medium px-2 py-0.5 rounded bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 text-amber-700 dark:text-amber-300"
+                            >
+                              Basic fallback
+                            </span>
+                          ))}
                       </div>
 
                       {item.translation && (
@@ -640,7 +661,19 @@ export default function VocabDeckView() {
                       )}
                       {item.context && (
                         <p className="text-xs text-gray-500 dark:text-gray-400 italic">
-                          &ldquo;{item.context}&rdquo;
+                          &ldquo;
+                          {clozeParts && clozeParts.matchedInSentence ? (
+                            <>
+                              {clozeParts.before}
+                              <mark className="px-1 py-0.5 rounded bg-green-100/80 dark:bg-green-950/60 text-green-800 dark:text-green-300 not-italic font-semibold">
+                                {clozeParts.match}
+                              </mark>
+                              {clozeParts.after}
+                            </>
+                          ) : (
+                            item.context
+                          )}
+                          &rdquo;
                         </p>
                       )}
                       {item.contextTranslation && (
@@ -649,7 +682,7 @@ export default function VocabDeckView() {
                         </p>
                       )}
 
-                      <div className="flex items-center gap-2 text-xs text-gray-500 dark:text-gray-400 pt-0.5">
+                      <div className="flex flex-wrap items-center gap-2 text-xs text-gray-500 dark:text-gray-400 pt-0.5">
                         <Link
                           href={`/videos/${item.videoId}`}
                           className="hover:text-green-600 dark:hover:text-green-400 hover:underline truncate max-w-md"
@@ -660,6 +693,18 @@ export default function VocabDeckView() {
                         <span className="font-mono tabular-nums">
                           @ {formatTimestamp(item.timestampSec)}
                         </span>
+                        {(item.reps ?? 0) > 0 && (
+                          <>
+                            <span aria-hidden="true">•</span>
+                            <span className="tabular-nums text-[11px]">
+                              {item.reps} {item.reps === 1 ? 'rep' : 'reps'}
+                              {(item.intervalDays ?? 0) > 0
+                                ? ` • ${Math.round(item.intervalDays ?? 0)}d ivl`
+                                : ''}
+                              {` • ease ${(item.easeFactor ?? 2.5).toFixed(2)}`}
+                            </span>
+                          </>
+                        )}
                       </div>
                     </div>
 

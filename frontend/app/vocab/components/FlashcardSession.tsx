@@ -468,7 +468,19 @@ export default function FlashcardSession({
                 <h2 className="text-2xl sm:text-3xl font-semibold leading-relaxed text-gray-900 dark:text-white max-w-xl mx-auto break-words">
                   {clozeParts.before}
                   {!isFlipped ? (
-                    <span className="inline-block px-2 py-0.5 mx-0.5 rounded-md bg-blue-100 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 font-bold tracking-wide border border-blue-200 dark:border-blue-800">
+                    <span
+                      aria-label={
+                        currentCard.term.trim().includes(' ')
+                          ? 'Missing phrase'
+                          : 'Missing word'
+                      }
+                      title={
+                        clozeParts.matchedInSentence
+                          ? undefined
+                          : 'Saved form differs from inflected word in sentence'
+                      }
+                      className="inline-block px-2 py-0.5 mx-0.5 rounded-md bg-blue-100 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 font-bold tracking-wide border border-blue-200 dark:border-blue-800"
+                    >
                       [...]
                     </span>
                   ) : (
