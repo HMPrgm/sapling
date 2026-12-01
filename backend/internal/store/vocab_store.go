@@ -60,7 +60,7 @@ func (s *FirestoreVocabStore) userVocabCollection(userID string) *firestore.Coll
 	return s.client.Collection(s.usersCollection).Doc(userID).Collection(s.subcollection)
 }
 
-// NormalizeVocabItem trims fields, normalizes dialect/level/status, and clamps negative timestamps.
+// NormalizeVocabItem trims fields, normalizes dialect/level/status/SRS metadata, and clamps invalid values.
 func NormalizeVocabItem(item *models.VocabItem) {
 	item.ID = strings.TrimSpace(item.ID)
 	item.UserID = strings.TrimSpace(item.UserID)
@@ -79,6 +79,38 @@ func NormalizeVocabItem(item *models.VocabItem) {
 	if item.TimestampSec < 0 {
 		item.TimestampSec = 0
 	}
+
+	item.CardState = strings.ToLower(strings.TrimSpace(item.CardState))
+	if item.CardState == "" {
+		switch item.Status {
+		case models.VocabStatusKnown:
+			item.CardState = models.CardStateReview
+			if item.IntervalDays <= 0 {
+				item.IntervalDays = 1
+			}
+		case models.VocabStatusLearning:
+			item.CardState = models.CardStateLearning
+		default:
+			item.CardState = models.CardStateNew
+		}
+	}
+	if item.EaseFactor <= 0 {
+		item.EaseFactor = models.DefaultEaseFactor
+	} else if item.EaseFactor < models.MinEaseFactor {
+		item.EaseFactor = models.MinEaseFactor
+	}
+	if item.IntervalDays < 0 {
+		item.IntervalDays = 0
+	}
+	if item.Reps < 0 {
+		item.Reps = 0
+	}
+	if item.Lapses < 0 {
+		item.Lapses = 0
+	}
+	if item.StepIndex < 0 {
+		item.StepIndex = 0
+	}
 }
 
 // ValidateVocabItem verifies required fields before persisting a VocabItem.
@@ -87,6 +119,9 @@ func ValidateVocabItem(item models.VocabItem) error {
 		return ErrInvalidVocab
 	}
 	if !models.IsValidVocabStatus(item.Status) {
+		return ErrInvalidVocab
+	}
+	if !models.IsValidCardState(item.CardState) {
 		return ErrInvalidVocab
 	}
 	return nil

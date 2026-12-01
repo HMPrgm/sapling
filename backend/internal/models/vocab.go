@@ -9,6 +9,20 @@ const (
 	VocabStatusKnown    = "known"
 )
 
+// CardState values for Anki-style SM-2 spaced repetition scheduling.
+const (
+	CardStateNew        = "new"
+	CardStateLearning   = "learning"
+	CardStateReview     = "review"
+	CardStateRelearning = "relearning"
+)
+
+// DefaultEaseFactor and MinEaseFactor define the classic SM-2 ease bounds.
+const (
+	DefaultEaseFactor = 2.5
+	MinEaseFactor     = 1.3
+)
+
 // IsValidVocabStatus reports whether status is one of the supported vocab statuses.
 func IsValidVocabStatus(status string) bool {
 	switch status {
@@ -19,21 +33,39 @@ func IsValidVocabStatus(status string) bool {
 	}
 }
 
+// IsValidCardState reports whether state is one of the supported SM-2 card states.
+func IsValidCardState(state string) bool {
+	switch state {
+	case CardStateNew, CardStateLearning, CardStateReview, CardStateRelearning:
+		return true
+	default:
+		return false
+	}
+}
+
 // VocabItem represents a vocabulary note or study card belonging to a user.
 type VocabItem struct {
-	ID           string    `json:"id" firestore:"id"`
-	UserID       string    `json:"userId" firestore:"userId"`
-	VideoID      string    `json:"videoId" firestore:"videoId"`
-	VideoTitle   string    `json:"videoTitle,omitempty" firestore:"videoTitle,omitempty"`
-	Dialect      string    `json:"dialect" firestore:"dialect"`
-	Level        string    `json:"level" firestore:"level"`
-	Term               string    `json:"term" firestore:"term"`
-	Translation        string    `json:"translation" firestore:"translation"`
-	Context            string    `json:"context,omitempty" firestore:"context,omitempty"`
-	ContextTranslation string    `json:"contextTranslation,omitempty" firestore:"contextTranslation,omitempty"`
-	TimestampSec       int       `json:"timestampSec" firestore:"timestampSec"`
-	InDeck       bool      `json:"inDeck" firestore:"inDeck"`
-	Status       string    `json:"status" firestore:"status"`
-	CreatedAt    time.Time `json:"createdAt" firestore:"createdAt"`
-	UpdatedAt    time.Time `json:"updatedAt" firestore:"updatedAt"`
+	ID                 string     `json:"id" firestore:"id"`
+	UserID             string     `json:"userId" firestore:"userId"`
+	VideoID            string     `json:"videoId" firestore:"videoId"`
+	VideoTitle         string     `json:"videoTitle,omitempty" firestore:"videoTitle,omitempty"`
+	Dialect            string     `json:"dialect" firestore:"dialect"`
+	Level              string     `json:"level" firestore:"level"`
+	Term               string     `json:"term" firestore:"term"`
+	Translation        string     `json:"translation" firestore:"translation"`
+	Context            string     `json:"context,omitempty" firestore:"context,omitempty"`
+	ContextTranslation string     `json:"contextTranslation,omitempty" firestore:"contextTranslation,omitempty"`
+	TimestampSec       int        `json:"timestampSec" firestore:"timestampSec"`
+	InDeck             bool       `json:"inDeck" firestore:"inDeck"`
+	Status             string     `json:"status" firestore:"status"`
+	CardState          string     `json:"cardState" firestore:"cardState"`
+	DueAt              *time.Time `json:"dueAt,omitempty" firestore:"dueAt,omitempty"`
+	IntervalDays       float64    `json:"intervalDays" firestore:"intervalDays"`
+	EaseFactor         float64    `json:"easeFactor" firestore:"easeFactor"`
+	Reps               int        `json:"reps" firestore:"reps"`
+	Lapses             int        `json:"lapses" firestore:"lapses"`
+	StepIndex          int        `json:"stepIndex" firestore:"stepIndex"`
+	LastReviewedAt     *time.Time `json:"lastReviewedAt,omitempty" firestore:"lastReviewedAt,omitempty"`
+	CreatedAt          time.Time  `json:"createdAt" firestore:"createdAt"`
+	UpdatedAt          time.Time  `json:"updatedAt" firestore:"updatedAt"`
 }

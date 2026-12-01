@@ -37,18 +37,37 @@ func TestNormalizeAndValidateVocabItem(t *testing.T) {
 	if item.TimestampSec != 0 {
 		t.Fatalf("expected negative timestamp clamped to 0, got %d", item.TimestampSec)
 	}
+	if item.CardState != models.CardStateNew {
+		t.Fatalf("expected default cardState %q, got %q", models.CardStateNew, item.CardState)
+	}
+	if item.EaseFactor != models.DefaultEaseFactor {
+		t.Fatalf("expected default easeFactor %.1f, got %.2f", models.DefaultEaseFactor, item.EaseFactor)
+	}
 	if err := ValidateVocabItem(item); err != nil {
 		t.Fatalf("expected valid item, got error: %v", err)
+	}
+
+	knownLegacy := models.VocabItem{
+		ID:      "legacy-known",
+		UserID:  "user-1",
+		VideoID: "vid1",
+		Term:    "fiets",
+		Status:  models.VocabStatusKnown,
+	}
+	NormalizeVocabItem(&knownLegacy)
+	if knownLegacy.CardState != models.CardStateReview || knownLegacy.IntervalDays != 1 {
+		t.Fatalf("expected legacy known item normalized to review with 1d interval, got %+v", knownLegacy)
 	}
 }
 
 func TestValidateVocabItemErrors(t *testing.T) {
 	valid := models.VocabItem{
-		ID:      "v1",
-		UserID:  "u1",
-		VideoID: "vid1",
-		Term:    "fiets",
-		Status:  models.VocabStatusLearning,
+		ID:        "v1",
+		UserID:    "u1",
+		VideoID:   "vid1",
+		Term:      "fiets",
+		Status:    models.VocabStatusLearning,
+		CardState: models.CardStateLearning,
 	}
 
 	cases := []struct {
@@ -60,6 +79,7 @@ func TestValidateVocabItemErrors(t *testing.T) {
 		{name: "missing videoId", mutate: func(v *models.VocabItem) { v.VideoID = "" }},
 		{name: "missing term", mutate: func(v *models.VocabItem) { v.Term = "" }},
 		{name: "invalid status", mutate: func(v *models.VocabItem) { v.Status = "archived" }},
+		{name: "invalid cardState", mutate: func(v *models.VocabItem) { v.CardState = "suspended" }},
 	}
 
 	for _, tc := range cases {

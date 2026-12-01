@@ -1,6 +1,7 @@
 import { Video } from './videos';
 
 export type VocabStatus = 'new' | 'learning' | 'known';
+export type CardState = 'new' | 'learning' | 'review' | 'relearning';
 
 export interface VocabItem {
   id: string;
@@ -16,6 +17,14 @@ export interface VocabItem {
   timestampSec: number;
   inDeck: boolean;
   status: VocabStatus;
+  cardState?: CardState;
+  dueAt?: string;
+  intervalDays?: number;
+  easeFactor?: number;
+  reps?: number;
+  lapses?: number;
+  stepIndex?: number;
+  lastReviewedAt?: string;
   createdAt: string;
   updatedAt: string;
 }
