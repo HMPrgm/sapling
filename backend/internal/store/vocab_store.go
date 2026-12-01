@@ -71,6 +71,7 @@ func NormalizeVocabItem(item *models.VocabItem) {
 	item.Term = strings.TrimSpace(item.Term)
 	item.Translation = strings.TrimSpace(item.Translation)
 	item.Context = strings.TrimSpace(item.Context)
+	item.ContextTranslation = strings.TrimSpace(item.ContextTranslation)
 	item.Status = strings.ToLower(strings.TrimSpace(item.Status))
 	if item.Status == "" {
 		item.Status = models.VocabStatusNew

@@ -12,6 +12,7 @@ export interface VocabItem {
   term: string;
   translation: string;
   context?: string;
+  contextTranslation?: string;
   timestampSec: number;
   inDeck: boolean;
   status: VocabStatus;
@@ -115,10 +116,20 @@ export async function createVocabNote(params: {
   term: string;
   translation: string;
   context: string;
+  contextTranslation?: string;
   timestampSec: number;
   currentNotes: VocabItem[];
 }): Promise<VocabItem> {
-  const { isAuthenticated, video, term, translation, context, timestampSec, currentNotes } = params;
+  const {
+    isAuthenticated,
+    video,
+    term,
+    translation,
+    context,
+    contextTranslation = '',
+    timestampSec,
+    currentNotes,
+  } = params;
   if (!isAuthenticated) {
     const nowIso = new Date().toISOString();
     const guestNote: VocabItem = {
@@ -130,6 +141,7 @@ export async function createVocabNote(params: {
       term: term.trim(),
       translation: translation.trim(),
       context: context.trim(),
+      contextTranslation: contextTranslation.trim(),
       timestampSec,
       inDeck: false,
       status: 'new',
@@ -152,6 +164,7 @@ export async function createVocabNote(params: {
       term: term.trim(),
       translation: translation.trim(),
       context: context.trim(),
+      contextTranslation: contextTranslation.trim(),
       timestampSec,
     }),
   });
@@ -166,7 +179,14 @@ export async function updateVocabNote(params: {
   isAuthenticated: boolean;
   videoId: string;
   id: string;
-  patch: { term?: string; translation?: string; context?: string; inDeck?: boolean; status?: VocabStatus };
+  patch: {
+    term?: string;
+    translation?: string;
+    context?: string;
+    contextTranslation?: string;
+    inDeck?: boolean;
+    status?: VocabStatus;
+  };
   currentNotes: VocabItem[];
 }): Promise<VocabItem> {
   const { isAuthenticated, videoId, id, patch, currentNotes } = params;
@@ -180,6 +200,10 @@ export async function updateVocabNote(params: {
         term: patch.term !== undefined ? patch.term.trim() : item.term,
         translation: patch.translation !== undefined ? patch.translation.trim() : item.translation,
         context: patch.context !== undefined ? patch.context.trim() : item.context,
+        contextTranslation:
+          patch.contextTranslation !== undefined
+            ? patch.contextTranslation.trim()
+            : item.contextTranslation,
         updatedAt: new Date().toISOString(),
       };
       return updatedItem;

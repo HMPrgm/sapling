@@ -32,25 +32,27 @@ func NewVocabHandler(vocabStore store.VocabStore, videoStore store.VideoStore, s
 }
 
 type createVocabRequest struct {
-	VideoID      string `json:"videoId"`
-	VideoTitle   string `json:"videoTitle"`
-	Dialect      string `json:"dialect"`
-	Level        string `json:"level"`
-	Term         string `json:"term"`
-	Translation  string `json:"translation"`
-	Context      string `json:"context"`
-	TimestampSec int    `json:"timestampSec"`
-	InDeck       bool   `json:"inDeck"`
-	Status       string `json:"status"`
+	VideoID            string `json:"videoId"`
+	VideoTitle         string `json:"videoTitle"`
+	Dialect            string `json:"dialect"`
+	Level              string `json:"level"`
+	Term               string `json:"term"`
+	Translation        string `json:"translation"`
+	Context            string `json:"context"`
+	ContextTranslation string `json:"contextTranslation"`
+	TimestampSec       int    `json:"timestampSec"`
+	InDeck             bool   `json:"inDeck"`
+	Status             string `json:"status"`
 }
 
 type updateVocabRequest struct {
-	Term         *string `json:"term"`
-	Translation  *string `json:"translation"`
-	Context      *string `json:"context"`
-	TimestampSec *int    `json:"timestampSec"`
-	InDeck       *bool   `json:"inDeck"`
-	Status       *string `json:"status"`
+	Term               *string `json:"term"`
+	Translation        *string `json:"translation"`
+	Context            *string `json:"context"`
+	ContextTranslation *string `json:"contextTranslation"`
+	TimestampSec       *int    `json:"timestampSec"`
+	InDeck             *bool   `json:"inDeck"`
+	Status             *string `json:"status"`
 }
 
 type addToDeckRequest struct {
@@ -185,20 +187,21 @@ func (h *VocabHandler) CreateVocab(w http.ResponseWriter, r *http.Request) {
 
 	now := time.Now().UTC()
 	item := models.VocabItem{
-		ID:           vocabID,
-		UserID:       userID,
-		VideoID:      videoID,
-		VideoTitle:   videoTitle,
-		Dialect:      dialect,
-		Level:        level,
-		Term:         term,
-		Translation:  req.Translation,
-		Context:      req.Context,
-		TimestampSec: req.TimestampSec,
-		InDeck:       req.InDeck,
-		Status:       statusVal,
-		CreatedAt:    now,
-		UpdatedAt:    now,
+		ID:                 vocabID,
+		UserID:             userID,
+		VideoID:            videoID,
+		VideoTitle:         videoTitle,
+		Dialect:            dialect,
+		Level:              level,
+		Term:               term,
+		Translation:        req.Translation,
+		Context:            req.Context,
+		ContextTranslation: req.ContextTranslation,
+		TimestampSec:       req.TimestampSec,
+		InDeck:             req.InDeck,
+		Status:             statusVal,
+		CreatedAt:          now,
+		UpdatedAt:          now,
 	}
 	store.NormalizeVocabItem(&item)
 
@@ -256,6 +259,9 @@ func (h *VocabHandler) UpdateVocab(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Context != nil {
 		existing.Context = *req.Context
+	}
+	if req.ContextTranslation != nil {
+		existing.ContextTranslation = *req.ContextTranslation
 	}
 	if req.TimestampSec != nil {
 		existing.TimestampSec = *req.TimestampSec
@@ -337,6 +343,7 @@ func (h *VocabHandler) DeleteVocab(w http.ResponseWriter, r *http.Request) {
 type exportVocabRequest struct {
 	Format     string             `json:"format"`
 	CardFormat string             `json:"cardFormat"`
+	Fields     []string           `json:"fields"`
 	DeckName   string             `json:"deckName"`
 	Items      []models.VocabItem `json:"items"`
 }
@@ -360,6 +367,16 @@ func (h *VocabHandler) ExportVocab(w http.ResponseWriter, r *http.Request) {
 	cardFormat, validCardFormat := ParseAnkiCardFormat(r.URL.Query().Get("cardFormat"))
 	if !validCardFormat {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "cardFormat must be 'basic' or 'cloze'"})
+		return
+	}
+
+	var rawFields []string
+	if rawFieldsParam := strings.TrimSpace(r.URL.Query().Get("fields")); rawFieldsParam != "" {
+		rawFields = strings.Split(rawFieldsParam, ",")
+	}
+	fields, validFields := ParseExportFields(rawFields)
+	if !validFields {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "fields contains an unsupported export field"})
 		return
 	}
 
@@ -393,7 +410,7 @@ func (h *VocabHandler) ExportVocab(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	writeVocabExport(w, format, cardFormat, r.URL.Query().Get("deckName"), items)
+	writeVocabExport(w, format, ExportOptions{CardFormat: cardFormat, Fields: fields}, r.URL.Query().Get("deckName"), items)
 }
 
 // ExportVocabFromBody generates an export file directly from the submitted items (supports guests and selected subsets).
@@ -419,19 +436,25 @@ func (h *VocabHandler) ExportVocabFromBody(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
+	fields, validFields := ParseExportFields(req.Fields)
+	if !validFields {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "fields contains an unsupported export field"})
+		return
+	}
+
 	if len(req.Items) == 0 {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "items must not be empty"})
 		return
 	}
 
-	writeVocabExport(w, format, cardFormat, req.DeckName, req.Items)
+	writeVocabExport(w, format, ExportOptions{CardFormat: cardFormat, Fields: fields}, req.DeckName, req.Items)
 }
 
 func isSupportedExportFormat(format string) bool {
 	return format == "csv" || format == "tsv" || format == "anki" || format == "apkg"
 }
 
-func writeVocabExport(w http.ResponseWriter, format string, cardFormat AnkiCardFormat, deckName string, items []models.VocabItem) {
+func writeVocabExport(w http.ResponseWriter, format string, opts ExportOptions, deckName string, items []models.VocabItem) {
 	var payload []byte
 	var contentType string
 	var filename string
@@ -439,25 +462,25 @@ func writeVocabExport(w http.ResponseWriter, format string, cardFormat AnkiCardF
 
 	switch format {
 	case "csv":
-		payload, err = formatDelimitedVocab(items, ',')
+		payload, err = formatDelimitedVocab(items, ',', opts.Fields)
 		contentType = "text/csv; charset=utf-8"
 		filename = "sapling-vocab.csv"
 	case "tsv":
-		payload, err = formatDelimitedVocab(items, '\t')
+		payload, err = formatDelimitedVocab(items, '\t', opts.Fields)
 		contentType = "text/tab-separated-values; charset=utf-8"
 		filename = "sapling-vocab.tsv"
 	case "anki":
-		payload = formatAnkiVocab(items, cardFormat)
+		payload = formatAnkiVocab(items, opts.CardFormat, opts.Fields)
 		contentType = "text/plain; charset=utf-8"
-		if cardFormat == AnkiCardFormatCloze {
+		if opts.CardFormat == AnkiCardFormatCloze {
 			filename = "sapling-anki-cloze.txt"
 		} else {
 			filename = "sapling-anki.txt"
 		}
 	case "apkg":
-		payload, err = BuildAnkiPackageWithFormat(deckName, items, cardFormat, time.Now().UTC())
+		payload, err = BuildAnkiPackageWithOptions(deckName, items, opts, time.Now().UTC())
 		contentType = "application/octet-stream"
-		if cardFormat == AnkiCardFormatCloze {
+		if opts.CardFormat == AnkiCardFormatCloze {
 			filename = "sapling-vocab-cloze.apkg"
 		} else {
 			filename = "sapling-vocab.apkg"
@@ -482,12 +505,39 @@ func extractVocabID(r *http.Request) string {
 	return strings.TrimSpace(id)
 }
 
-func formatDelimitedVocab(items []models.VocabItem, comma rune) ([]byte, error) {
+func formatDelimitedVocab(items []models.VocabItem, comma rune, fields []ExportField) ([]byte, error) {
 	var buf bytes.Buffer
 	writer := csv.NewWriter(&buf)
 	writer.Comma = comma
 
-	header := []string{"Term", "Translation", "Context", "Dialect", "Level", "Video", "Timestamp", "Status", "InDeck"}
+	activeFields := defaultDelimitedFields
+	if len(fields) > 0 {
+		activeFields = fields
+	}
+
+	header := make([]string, 0, len(activeFields)+1)
+	for _, f := range activeFields {
+		switch f {
+		case ExportFieldTerm:
+			header = append(header, "Word")
+		case ExportFieldTranslation:
+			header = append(header, "Word Translation")
+		case ExportFieldContext:
+			header = append(header, "Sentence")
+		case ExportFieldContextTranslation:
+			header = append(header, "Sentence Translation")
+		case ExportFieldDialect:
+			header = append(header, "Dialect")
+		case ExportFieldLevel:
+			header = append(header, "Level")
+		case ExportFieldVideo:
+			header = append(header, "Video", "Timestamp")
+		case ExportFieldStatus:
+			header = append(header, "Status")
+		case ExportFieldInDeck:
+			header = append(header, "InDeck")
+		}
+	}
 	if err := writer.Write(header); err != nil {
 		return nil, err
 	}
@@ -497,16 +547,28 @@ func formatDelimitedVocab(items []models.VocabItem, comma rune) ([]byte, error) 
 		if videoLabel == "" {
 			videoLabel = item.VideoID
 		}
-		row := []string{
-			item.Term,
-			item.Translation,
-			item.Context,
-			formatDialectLabel(item.Dialect),
-			item.Level,
-			videoLabel,
-			formatTimestamp(item.TimestampSec),
-			item.Status,
-			strconv.FormatBool(item.InDeck),
+		row := make([]string, 0, len(header))
+		for _, f := range activeFields {
+			switch f {
+			case ExportFieldTerm:
+				row = append(row, item.Term)
+			case ExportFieldTranslation:
+				row = append(row, item.Translation)
+			case ExportFieldContext:
+				row = append(row, item.Context)
+			case ExportFieldContextTranslation:
+				row = append(row, item.ContextTranslation)
+			case ExportFieldDialect:
+				row = append(row, formatDialectLabel(item.Dialect))
+			case ExportFieldLevel:
+				row = append(row, item.Level)
+			case ExportFieldVideo:
+				row = append(row, videoLabel, formatTimestamp(item.TimestampSec))
+			case ExportFieldStatus:
+				row = append(row, item.Status)
+			case ExportFieldInDeck:
+				row = append(row, strconv.FormatBool(item.InDeck))
+			}
 		}
 		if err := writer.Write(row); err != nil {
 			return nil, err
@@ -520,7 +582,7 @@ func formatDelimitedVocab(items []models.VocabItem, comma rune) ([]byte, error) 
 	return buf.Bytes(), nil
 }
 
-func formatAnkiVocab(items []models.VocabItem, cardFormat AnkiCardFormat) []byte {
+func formatAnkiVocab(items []models.VocabItem, cardFormat AnkiCardFormat, fields []ExportField) []byte {
 	var buf bytes.Buffer
 	buf.WriteString("#separator:tab\n")
 	buf.WriteString("#html:false\n")
@@ -531,45 +593,60 @@ func formatAnkiVocab(items []models.VocabItem, cardFormat AnkiCardFormat) []byte
 		buf.WriteString("#tags column:4\n")
 	}
 
+	selected, explicitFields := resolveExportFieldMap(fields, defaultAnkiFields)
+
 	for _, item := range items {
-		source := sanitizeAnkiField(item.VideoTitle)
-		if source == "" {
-			source = sanitizeAnkiField(item.VideoID)
-		}
-		if item.TimestampSec > 0 || source != "" {
-			source = strings.TrimSpace(fmt.Sprintf("%s @ %s", source, formatTimestamp(item.TimestampSec)))
-		}
-		tags := buildAnkiTags(item)
+		source := formatAnkiSourceMetadata(item, selected, explicitFields)
+		tags := buildAnkiTagsForFields(item, selected, explicitFields)
 
 		if cardFormat == AnkiCardFormatCloze {
-			text := BuildClozeText(
-				sanitizeAnkiField(item.Term),
-				sanitizeAnkiField(item.Context),
-				sanitizeAnkiField(item.Translation),
-			)
-			translation := sanitizeAnkiField(item.Translation)
-			backExtra := translation
-			if source != "" {
-				if backExtra != "" {
-					backExtra = backExtra + " — " + source
-				} else {
-					backExtra = source
+			ctxVal := ""
+			if selected[ExportFieldContext] {
+				ctxVal = sanitizeAnkiField(item.Context)
+			}
+			translation := ""
+			if selected[ExportFieldTranslation] {
+				translation = sanitizeAnkiField(item.Translation)
+			}
+			text := BuildClozeText(sanitizeAnkiField(item.Term), ctxVal, translation)
+
+			extraParts := make([]string, 0, 3)
+			if translation != "" {
+				extraParts = append(extraParts, translation)
+			}
+			if selected[ExportFieldContextTranslation] {
+				if ctxTr := sanitizeAnkiField(item.ContextTranslation); ctxTr != "" {
+					extraParts = append(extraParts, ctxTr)
 				}
 			}
-			buf.WriteString(fmt.Sprintf("%s\t%s\t%s\n", text, backExtra, tags))
+			if source != "" {
+				extraParts = append(extraParts, source)
+			}
+			buf.WriteString(fmt.Sprintf("%s\t%s\t%s\n", text, strings.Join(extraParts, " — "), tags))
 			continue
 		}
 
-		front := sanitizeAnkiField(item.Term)
-		back := sanitizeAnkiField(item.Translation)
-		if ctx := sanitizeAnkiField(item.Context); ctx != "" {
-			if back != "" {
-				back = back + " — " + ctx
-			} else {
-				back = ctx
+		front := ""
+		if selected[ExportFieldTerm] {
+			front = sanitizeAnkiField(item.Term)
+		}
+		backParts := make([]string, 0, 3)
+		if selected[ExportFieldTranslation] {
+			if tr := sanitizeAnkiField(item.Translation); tr != "" {
+				backParts = append(backParts, tr)
 			}
 		}
-		buf.WriteString(fmt.Sprintf("%s\t%s\t%s\t%s\n", front, back, source, tags))
+		if selected[ExportFieldContext] {
+			if ctx := sanitizeAnkiField(item.Context); ctx != "" {
+				backParts = append(backParts, ctx)
+			}
+		}
+		if selected[ExportFieldContextTranslation] {
+			if ctxTr := sanitizeAnkiField(item.ContextTranslation); ctxTr != "" {
+				backParts = append(backParts, ctxTr)
+			}
+		}
+		buf.WriteString(fmt.Sprintf("%s\t%s\t%s\t%s\n", front, strings.Join(backParts, " — "), source, tags))
 	}
 
 	return buf.Bytes()

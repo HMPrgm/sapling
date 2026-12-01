@@ -25,55 +25,177 @@ function escapeDelimitedCell(value: string, delimiter: ',' | '\t'): string {
   return `"${value.replace(/"/g, '""')}"`;
 }
 
+export type ExportField =
+  | 'term'
+  | 'translation'
+  | 'context'
+  | 'contextTranslation'
+  | 'dialect'
+  | 'level'
+  | 'video';
+
+export interface ExportFieldOption {
+  key: ExportField;
+  label: string;
+}
+
+export const EXPORT_FIELD_OPTIONS: ExportFieldOption[] = [
+  { key: 'term', label: 'Word' },
+  { key: 'translation', label: 'Word translation' },
+  { key: 'context', label: 'Sentence' },
+  { key: 'contextTranslation', label: 'Sentence translation' },
+  { key: 'dialect', label: 'Dialect' },
+  { key: 'level', label: 'CEFR level' },
+  { key: 'video', label: 'Video & timestamp' },
+];
+
+export const DEFAULT_EXPORT_FIELDS: ExportField[] = EXPORT_FIELD_OPTIONS.map((opt) => opt.key);
+
+function normalizeExportFields(fields?: ExportField[]): ExportField[] {
+  if (!fields || fields.length === 0) return DEFAULT_EXPORT_FIELDS;
+  const set = new Set(fields);
+  const ordered = DEFAULT_EXPORT_FIELDS.filter((field) => set.has(field));
+  return ordered.length > 0 ? ordered : DEFAULT_EXPORT_FIELDS;
+}
+
 export function formatClipboardVocab(
   items: VocabItem[],
-  style: 'readable' | 'tsv' = 'readable'
+  style: 'readable' | 'tsv' = 'readable',
+  fields: ExportField[] = DEFAULT_EXPORT_FIELDS
 ): string {
+  const active = normalizeExportFields(fields);
+  const selected = new Set(active);
+
   if (style === 'tsv') {
     return items
-      .map((item) =>
-        [
-          sanitizeSingleLine(item.term),
-          sanitizeSingleLine(item.translation),
-          sanitizeSingleLine(item.context),
-        ].join('\t')
-      )
+      .map((item) => {
+        const cells: string[] = [];
+        for (const field of active) {
+          switch (field) {
+            case 'term':
+              cells.push(sanitizeSingleLine(item.term));
+              break;
+            case 'translation':
+              cells.push(sanitizeSingleLine(item.translation));
+              break;
+            case 'context':
+              cells.push(sanitizeSingleLine(item.context));
+              break;
+            case 'contextTranslation':
+              cells.push(sanitizeSingleLine(item.contextTranslation));
+              break;
+            case 'dialect':
+              cells.push(formatDialectLabel(item.dialect));
+              break;
+            case 'level':
+              cells.push(sanitizeSingleLine(item.level));
+              break;
+            case 'video':
+              cells.push(
+                `${sanitizeSingleLine(item.videoTitle || item.videoId)} @ ${formatTimestamp(item.timestampSec)}`
+              );
+              break;
+          }
+        }
+        return cells.join('\t');
+      })
       .join('\n');
   }
 
   return items
     .map((item) => {
-      const meaning = item.translation ? ` — ${item.translation}` : '';
-      const ctx = item.context ? ` (${item.context})` : '';
-      return `${item.term}${meaning}${ctx}`;
+      const head = [
+        selected.has('term') ? item.term : '',
+        selected.has('translation') && item.translation ? item.translation : '',
+      ]
+        .filter(Boolean)
+        .join(' — ');
+
+      const sentenceParts = [
+        selected.has('context') && item.context ? `"${item.context}"` : '',
+        selected.has('contextTranslation') && item.contextTranslation
+          ? item.contextTranslation
+          : '',
+      ].filter(Boolean);
+      const sentence = sentenceParts.length > 0 ? ` (${sentenceParts.join(' — ')})` : '';
+
+      const metaParts = [
+        selected.has('dialect') ? formatDialectLabel(item.dialect) : '',
+        selected.has('level') && item.level ? item.level : '',
+        selected.has('video')
+          ? `${item.videoTitle || item.videoId} @ ${formatTimestamp(item.timestampSec)}`
+          : '',
+      ].filter(Boolean);
+      const meta = metaParts.length > 0 ? ` [${metaParts.join(' • ')}]` : '';
+
+      return `${head}${sentence}${meta}`.trim();
     })
     .join('\n');
 }
 
-export function formatDelimitedVocab(items: VocabItem[], delimiter: ',' | '\t'): string {
-  const header = [
-    'Term',
-    'Translation',
-    'Context',
-    'Dialect',
-    'Level',
-    'Video',
-    'Timestamp',
-    'Status',
-    'InDeck',
-  ];
+export function formatDelimitedVocab(
+  items: VocabItem[],
+  delimiter: ',' | '\t',
+  fields: ExportField[] = DEFAULT_EXPORT_FIELDS
+): string {
+  const active = normalizeExportFields(fields);
 
-  const rows = items.map((item) => [
-    item.term,
-    item.translation || '',
-    item.context || '',
-    formatDialectLabel(item.dialect),
-    item.level || '',
-    item.videoTitle || item.videoId,
-    formatTimestamp(item.timestampSec),
-    item.status,
-    String(item.inDeck),
-  ]);
+  const header: string[] = [];
+  for (const field of active) {
+    switch (field) {
+      case 'term':
+        header.push('Word');
+        break;
+      case 'translation':
+        header.push('Word Translation');
+        break;
+      case 'context':
+        header.push('Sentence');
+        break;
+      case 'contextTranslation':
+        header.push('Sentence Translation');
+        break;
+      case 'dialect':
+        header.push('Dialect');
+        break;
+      case 'level':
+        header.push('Level');
+        break;
+      case 'video':
+        header.push('Video', 'Timestamp');
+        break;
+    }
+  }
+
+  const rows = items.map((item) => {
+    const row: string[] = [];
+    for (const field of active) {
+      switch (field) {
+        case 'term':
+          row.push(item.term);
+          break;
+        case 'translation':
+          row.push(item.translation || '');
+          break;
+        case 'context':
+          row.push(item.context || '');
+          break;
+        case 'contextTranslation':
+          row.push(item.contextTranslation || '');
+          break;
+        case 'dialect':
+          row.push(formatDialectLabel(item.dialect));
+          break;
+        case 'level':
+          row.push(item.level || '');
+          break;
+        case 'video':
+          row.push(item.videoTitle || item.videoId, formatTimestamp(item.timestampSec));
+          break;
+      }
+    }
+    return row;
+  });
 
   return (
     [header, ...rows]
@@ -82,12 +204,14 @@ export function formatDelimitedVocab(items: VocabItem[], delimiter: ',' | '\t'):
   );
 }
 
-function buildAnkiTags(item: VocabItem): string {
+function buildAnkiTags(item: VocabItem, selected: Set<ExportField>): string {
   const tags = ['sapling'];
-  const dialect = (item.dialect || '').toLowerCase().trim();
-  if (dialect === 'nl') tags.push('dutch');
-  else if (dialect === 'fl') tags.push('flemish');
-  if (item.level?.trim()) {
+  if (selected.has('dialect')) {
+    const dialect = (item.dialect || '').toLowerCase().trim();
+    if (dialect === 'nl') tags.push('dutch');
+    else if (dialect === 'fl') tags.push('flemish');
+  }
+  if (selected.has('level') && item.level?.trim()) {
     tags.push(item.level.trim().replace(/\s+/g, '_'));
   }
   return tags.join(' ');
@@ -140,42 +264,56 @@ export function buildAnkiClozeText(
   return `${trimmedCtx} ({{c1::${trimmedTerm}}})`;
 }
 
+function buildAnkiSourceMetadata(item: VocabItem, selected: Set<ExportField>): string {
+  const parts: string[] = [];
+  if (selected.has('video')) {
+    const videoLabel = sanitizeSingleLine(item.videoTitle || item.videoId);
+    const ts = formatTimestamp(item.timestampSec);
+    parts.push(videoLabel ? `${videoLabel} @ ${ts}` : ts);
+  }
+  if (selected.has('dialect')) {
+    const dialect = formatDialectLabel(item.dialect);
+    if (dialect) parts.push(dialect);
+  }
+  if (selected.has('level')) {
+    const level = sanitizeSingleLine(item.level);
+    if (level) parts.push(level);
+  }
+  return parts.join(' • ');
+}
+
 export function formatAnkiVocab(
   items: VocabItem[],
-  cardFormat: AnkiCardFormat = 'basic'
+  cardFormat: AnkiCardFormat = 'basic',
+  fields: ExportField[] = DEFAULT_EXPORT_FIELDS
 ): string {
+  const active = normalizeExportFields(fields);
+  const selected = new Set(active);
   const lines =
     cardFormat === 'cloze'
       ? ['#separator:tab', '#html:false', '#notetype:Cloze', '#tags column:3']
       : ['#separator:tab', '#html:false', '#tags column:4'];
 
   for (const item of items) {
-    const videoLabel = sanitizeSingleLine(item.videoTitle || item.videoId);
-    const source = videoLabel
-      ? `${videoLabel} @ ${formatTimestamp(item.timestampSec)}`
-      : formatTimestamp(item.timestampSec);
-    const translation = sanitizeSingleLine(item.translation);
+    const source = buildAnkiSourceMetadata(item, selected);
+    const translation = selected.has('translation') ? sanitizeSingleLine(item.translation) : '';
+    const context = selected.has('context') ? sanitizeSingleLine(item.context) : '';
+    const contextTranslation = selected.has('contextTranslation')
+      ? sanitizeSingleLine(item.contextTranslation)
+      : '';
+    const tags = buildAnkiTags(item, selected);
 
     if (cardFormat === 'cloze') {
-      const text = buildAnkiClozeText(
-        sanitizeSingleLine(item.term),
-        sanitizeSingleLine(item.context),
-        translation
-      );
-      const backExtra = [translation, source].filter(Boolean).join(' — ');
-      lines.push(`${text}\t${backExtra}\t${buildAnkiTags(item)}`);
+      const text = buildAnkiClozeText(sanitizeSingleLine(item.term), context, translation);
+      const backExtra = [translation, contextTranslation, source].filter(Boolean).join(' — ');
+      lines.push(`${text}\t${backExtra}\t${tags}`);
       continue;
     }
 
-    const front = sanitizeSingleLine(item.term);
-    const context = sanitizeSingleLine(item.context);
-    const back = context
-      ? translation
-        ? `${translation} — ${context}`
-        : context
-      : translation;
+    const front = selected.has('term') ? sanitizeSingleLine(item.term) : '';
+    const back = [translation, context, contextTranslation].filter(Boolean).join(' — ');
 
-    lines.push(`${front}\t${back}\t${source}\t${buildAnkiTags(item)}`);
+    lines.push(`${front}\t${back}\t${source}\t${tags}`);
   }
 
   return lines.join('\n') + '\n';
@@ -200,7 +338,8 @@ export async function downloadAnkiPackage(
   items: VocabItem[],
   filenamePrefix = 'sapling-vocab',
   deckName = 'Sapling',
-  cardFormat: AnkiCardFormat = 'basic'
+  cardFormat: AnkiCardFormat = 'basic',
+  fields: ExportField[] = DEFAULT_EXPORT_FIELDS
 ): Promise<void> {
   const response = await fetch('/api/vocab/export', {
     method: 'POST',
@@ -209,6 +348,7 @@ export async function downloadAnkiPackage(
     body: JSON.stringify({
       format: 'apkg',
       cardFormat,
+      fields: normalizeExportFields(fields),
       deckName,
       items,
     }),

@@ -24,6 +24,108 @@ import (
 
 const ankiUnitSep = "\x1f"
 
+// ExportField identifies an individual vocabulary field selectable during export.
+type ExportField string
+
+const (
+	ExportFieldTerm               ExportField = "term"
+	ExportFieldTranslation        ExportField = "translation"
+	ExportFieldContext            ExportField = "context"
+	ExportFieldContextTranslation ExportField = "contextTranslation"
+	ExportFieldDialect            ExportField = "dialect"
+	ExportFieldLevel              ExportField = "level"
+	ExportFieldVideo              ExportField = "video"
+	ExportFieldStatus             ExportField = "status"
+	ExportFieldInDeck             ExportField = "inDeck"
+)
+
+// ExportOptions configures Anki card format and which fields are included in an export.
+type ExportOptions struct {
+	CardFormat AnkiCardFormat
+	Fields     []ExportField
+}
+
+var defaultDelimitedFields = []ExportField{
+	ExportFieldTerm,
+	ExportFieldTranslation,
+	ExportFieldContext,
+	ExportFieldContextTranslation,
+	ExportFieldDialect,
+	ExportFieldLevel,
+	ExportFieldVideo,
+	ExportFieldStatus,
+	ExportFieldInDeck,
+}
+
+var defaultAnkiFields = []ExportField{
+	ExportFieldTerm,
+	ExportFieldTranslation,
+	ExportFieldContext,
+	ExportFieldContextTranslation,
+	ExportFieldVideo,
+}
+
+// ParseExportFields validates user-supplied field names (nil raw means no explicit override).
+func ParseExportFields(raw []string) ([]ExportField, bool) {
+	if len(raw) == 0 {
+		return nil, true
+	}
+
+	seen := make(map[ExportField]bool, len(raw))
+	parsed := make([]ExportField, 0, len(raw))
+	for _, entry := range raw {
+		trimmed := strings.TrimSpace(entry)
+		if trimmed == "" {
+			continue
+		}
+		var canonical ExportField
+		switch strings.ToLower(trimmed) {
+		case "term", "word":
+			canonical = ExportFieldTerm
+		case "translation", "wordtranslation":
+			canonical = ExportFieldTranslation
+		case "context", "sentence":
+			canonical = ExportFieldContext
+		case "contexttranslation", "context_translation", "sentencetranslation":
+			canonical = ExportFieldContextTranslation
+		case "dialect":
+			canonical = ExportFieldDialect
+		case "level", "cefr":
+			canonical = ExportFieldLevel
+		case "video", "source", "timestamp":
+			canonical = ExportFieldVideo
+		case "status":
+			canonical = ExportFieldStatus
+		case "indeck", "in_deck":
+			canonical = ExportFieldInDeck
+		default:
+			return nil, false
+		}
+		if !seen[canonical] {
+			seen[canonical] = true
+			parsed = append(parsed, canonical)
+		}
+	}
+
+	if len(parsed) == 0 {
+		return nil, false
+	}
+	return parsed, true
+}
+
+func resolveExportFieldMap(fields []ExportField, defaults []ExportField) (map[ExportField]bool, bool) {
+	explicit := len(fields) > 0
+	chosen := defaults
+	if explicit {
+		chosen = fields
+	}
+	set := make(map[ExportField]bool, len(chosen))
+	for _, f := range chosen {
+		set[f] = true
+	}
+	return set, explicit
+}
+
 // AnkiCardFormat controls whether Anki exports generate Basic or Cloze Deletion cards.
 type AnkiCardFormat string
 
@@ -107,6 +209,12 @@ func BuildAnkiPackage(deckName string, items []models.VocabItem, now time.Time) 
 
 // BuildAnkiPackageWithFormat builds a standalone Anki .apkg archive for Basic or Cloze Deletion cards.
 func BuildAnkiPackageWithFormat(deckName string, items []models.VocabItem, cardFormat AnkiCardFormat, now time.Time) ([]byte, error) {
+	return BuildAnkiPackageWithOptions(deckName, items, ExportOptions{CardFormat: cardFormat}, now)
+}
+
+// BuildAnkiPackageWithOptions builds a standalone Anki .apkg archive using the requested card format and fields.
+func BuildAnkiPackageWithOptions(deckName string, items []models.VocabItem, opts ExportOptions, now time.Time) ([]byte, error) {
+	cardFormat := opts.CardFormat
 	if cardFormat != AnkiCardFormatCloze {
 		cardFormat = AnkiCardFormatBasic
 	}
@@ -144,7 +252,7 @@ func BuildAnkiPackageWithFormat(deckName string, items []models.VocabItem, cardF
 		return nil, err
 	}
 
-	if err := insertAnkiNotesAndCards(db, modelID, deckID, items, cardFormat, now); err != nil {
+	if err := insertAnkiNotesAndCards(db, modelID, deckID, items, cardFormat, opts.Fields, now); err != nil {
 		return nil, err
 	}
 
@@ -345,7 +453,49 @@ func insertAnkiCollectionMeta(db *sql.DB, modelID, deckID int64, deckName string
 	return err
 }
 
-func insertAnkiNotesAndCards(db *sql.DB, modelID, deckID int64, items []models.VocabItem, cardFormat AnkiCardFormat, now time.Time) error {
+func formatAnkiSourceMetadata(item models.VocabItem, selected map[ExportField]bool, explicitFields bool) string {
+	parts := []string{}
+	if selected[ExportFieldVideo] {
+		sourceLabel := sanitizeAnkiField(item.VideoTitle)
+		if sourceLabel == "" {
+			sourceLabel = sanitizeAnkiField(item.VideoID)
+		}
+		if item.TimestampSec > 0 || sourceLabel != "" {
+			parts = append(parts, strings.TrimSpace(fmt.Sprintf("%s @ %s", sourceLabel, formatTimestamp(item.TimestampSec))))
+		}
+	}
+	if explicitFields && selected[ExportFieldDialect] {
+		if label := formatDialectLabel(item.Dialect); label != "" {
+			parts = append(parts, label)
+		}
+	}
+	if explicitFields && selected[ExportFieldLevel] {
+		if lvl := strings.TrimSpace(item.Level); lvl != "" {
+			parts = append(parts, lvl)
+		}
+	}
+	return strings.Join(parts, " • ")
+}
+
+func buildAnkiTagsForFields(item models.VocabItem, selected map[ExportField]bool, explicitFields bool) string {
+	tags := []string{"sapling"}
+	if !explicitFields || selected[ExportFieldDialect] {
+		switch strings.ToLower(item.Dialect) {
+		case "nl":
+			tags = append(tags, "dutch")
+		case "fl":
+			tags = append(tags, "flemish")
+		}
+	}
+	if !explicitFields || selected[ExportFieldLevel] {
+		if lvl := strings.TrimSpace(item.Level); lvl != "" {
+			tags = append(tags, strings.ReplaceAll(lvl, " ", "_"))
+		}
+	}
+	return strings.Join(tags, " ")
+}
+
+func insertAnkiNotesAndCards(db *sql.DB, modelID, deckID int64, items []models.VocabItem, cardFormat AnkiCardFormat, fields []ExportField, now time.Time) error {
 	tx, err := db.Begin()
 	if err != nil {
 		return err
@@ -366,34 +516,59 @@ func insertAnkiNotesAndCards(db *sql.DB, modelID, deckID int64, items []models.V
 
 	baseID := now.UnixMilli()
 	modSec := now.Unix()
+	selected, explicitFields := resolveExportFieldMap(fields, defaultAnkiFields)
 
 	for idx, item := range items {
 		noteID := baseID + int64(idx*2)
 		cardID := noteID + 1
 
-		sourceLabel := strings.TrimSpace(item.VideoTitle)
-		if sourceLabel == "" {
-			sourceLabel = strings.TrimSpace(item.VideoID)
-		}
-		source := ""
-		if sourceLabel != "" {
-			source = stdhtml.EscapeString(fmt.Sprintf("%s @ %s", sourceLabel, formatTimestamp(item.TimestampSec)))
-		}
+		source := stdhtml.EscapeString(formatAnkiSourceMetadata(item, selected, explicitFields))
 
 		var primaryField, secondaryField, sfld string
 		if cardFormat == AnkiCardFormatCloze {
-			clozeRaw := BuildClozeText(item.Term, item.Context, item.Translation)
+			ctxVal := ""
+			if selected[ExportFieldContext] {
+				ctxVal = item.Context
+			}
+			hintTr := ""
+			if selected[ExportFieldTranslation] {
+				hintTr = item.Translation
+			}
+			clozeRaw := BuildClozeText(item.Term, ctxVal, hintTr)
 			primaryField = stdhtml.EscapeString(clozeRaw)
-			secondaryField = stdhtml.EscapeString(strings.TrimSpace(item.Translation))
+
+			extraParts := []string{}
+			if selected[ExportFieldTranslation] {
+				if tr := strings.TrimSpace(item.Translation); tr != "" {
+					extraParts = append(extraParts, stdhtml.EscapeString(tr))
+				}
+			}
+			if selected[ExportFieldContextTranslation] {
+				if ctxTr := strings.TrimSpace(item.ContextTranslation); ctxTr != "" {
+					extraParts = append(extraParts, stdhtml.EscapeString(ctxTr))
+				}
+			}
+			secondaryField = strings.Join(extraParts, "<br>")
 			sfld = strings.TrimSpace(item.Term)
 		} else {
-			primaryField = stdhtml.EscapeString(strings.TrimSpace(item.Term))
-			backParts := []string{}
-			if tr := strings.TrimSpace(item.Translation); tr != "" {
-				backParts = append(backParts, stdhtml.EscapeString(tr))
+			if selected[ExportFieldTerm] {
+				primaryField = stdhtml.EscapeString(strings.TrimSpace(item.Term))
 			}
-			if ctx := strings.TrimSpace(item.Context); ctx != "" {
-				backParts = append(backParts, "<i>"+stdhtml.EscapeString(ctx)+"</i>")
+			backParts := []string{}
+			if selected[ExportFieldTranslation] {
+				if tr := strings.TrimSpace(item.Translation); tr != "" {
+					backParts = append(backParts, stdhtml.EscapeString(tr))
+				}
+			}
+			if selected[ExportFieldContext] {
+				if ctx := strings.TrimSpace(item.Context); ctx != "" {
+					backParts = append(backParts, "<i>"+stdhtml.EscapeString(ctx)+"</i>")
+				}
+			}
+			if selected[ExportFieldContextTranslation] {
+				if ctxTr := strings.TrimSpace(item.ContextTranslation); ctxTr != "" {
+					backParts = append(backParts, stdhtml.EscapeString(ctxTr))
+				}
 			}
 			secondaryField = strings.Join(backParts, "<br>")
 			sfld = strings.TrimSpace(item.Term)
@@ -402,7 +577,7 @@ func insertAnkiNotesAndCards(db *sql.DB, modelID, deckID int64, items []models.V
 		flds := strings.Join([]string{primaryField, secondaryField, source}, ankiUnitSep)
 		csum := ankiChecksum(sfld)
 		guid := ankiNoteGUID(item, cardFormat, noteID)
-		tags := " " + buildAnkiTags(item) + " "
+		tags := " " + buildAnkiTagsForFields(item, selected, explicitFields) + " "
 
 		if _, err := noteStmt.Exec(noteID, guid, modelID, modSec, tags, flds, sfld, csum); err != nil {
 			return err

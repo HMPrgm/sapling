@@ -114,7 +114,13 @@ export default function SingleVideoView({ videoId }: { videoId: string }) {
   }, []);
 
   const handleCreateNote = useCallback(
-    async (input: { term: string; translation: string; context: string; timestampSec: number }) => {
+    async (input: {
+      term: string;
+      translation: string;
+      context: string;
+      contextTranslation?: string;
+      timestampSec: number;
+    }) => {
       if (!video) return;
       const created = await createVocabNote({
         isAuthenticated: Boolean(user),
@@ -128,7 +134,10 @@ export default function SingleVideoView({ videoId }: { videoId: string }) {
   );
 
   const handleUpdateNote = useCallback(
-    async (id: string, patch: { term: string; translation: string; context: string }) => {
+    async (
+      id: string,
+      patch: { term: string; translation: string; context: string; contextTranslation?: string }
+    ) => {
       if (!video) return;
       const updated = await updateVocabNote({
         isAuthenticated: Boolean(user),

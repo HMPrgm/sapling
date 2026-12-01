@@ -28,11 +28,12 @@ interface VocabNotesPanelProps {
     term: string;
     translation: string;
     context: string;
+    contextTranslation?: string;
     timestampSec: number;
   }) => Promise<void>;
   onUpdateNote: (
     id: string,
-    patch: { term: string; translation: string; context: string }
+    patch: { term: string; translation: string; context: string; contextTranslation?: string }
   ) => Promise<void>;
   onDeleteNote: (id: string) => Promise<void>;
   onOpenReview: () => void;
@@ -63,6 +64,7 @@ export default function VocabNotesPanel({
   const [term, setTerm] = useState('');
   const [translation, setTranslation] = useState('');
   const [context, setContext] = useState('');
+  const [contextTranslation, setContextTranslation] = useState('');
   const [capturedTime, setCapturedTime] = useState<number | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -71,6 +73,7 @@ export default function VocabNotesPanel({
   const [editTerm, setEditTerm] = useState('');
   const [editTranslation, setEditTranslation] = useState('');
   const [editContext, setEditContext] = useState('');
+  const [editContextTranslation, setEditContextTranslation] = useState('');
   const [isSavingEdit, setIsSavingEdit] = useState(false);
 
   // Wiktionary lookup state
@@ -162,11 +165,13 @@ export default function VocabNotesPanel({
         term: trimmedTerm,
         translation: translation.trim(),
         context: context.trim(),
+        contextTranslation: contextTranslation.trim(),
         timestampSec,
       });
       setTerm('');
       setTranslation('');
       setContext('');
+      setContextTranslation('');
       setCapturedTime(null);
       setLookupResult(null);
       setLookupError('');
@@ -184,6 +189,7 @@ export default function VocabNotesPanel({
     setEditTerm(note.term);
     setEditTranslation(note.translation);
     setEditContext(note.context || '');
+    setEditContextTranslation(note.contextTranslation || '');
   };
 
   const cancelEditing = () => {
@@ -191,6 +197,7 @@ export default function VocabNotesPanel({
     setEditTerm('');
     setEditTranslation('');
     setEditContext('');
+    setEditContextTranslation('');
   };
 
   const handleSaveEdit = async (id: string) => {
@@ -204,6 +211,7 @@ export default function VocabNotesPanel({
         term: trimmedTerm,
         translation: editTranslation.trim(),
         context: editContext.trim(),
+        contextTranslation: editContextTranslation.trim(),
       });
       cancelEditing();
     } catch {
@@ -342,7 +350,12 @@ export default function VocabNotesPanel({
                   {entry.examples && entry.examples[0] && (
                     <button
                       type="button"
-                      onClick={() => setContext(entry.examples![0].example)}
+                      onClick={() => {
+                        setContext(entry.examples![0].example);
+                        if (entry.examples![0].translation) {
+                          setContextTranslation(entry.examples![0].translation);
+                        }
+                      }}
                       title="Use example sentence as context"
                       className="text-[11px] text-blue-700 dark:text-blue-300 hover:underline cursor-pointer"
                     >
@@ -360,7 +373,7 @@ export default function VocabNotesPanel({
             type="text"
             value={translation}
             onChange={(e) => setTranslation(e.target.value)}
-            placeholder="Translation / meaning (optional)"
+            placeholder="Word English translation (optional)"
             aria-label="Translation or meaning"
             className="w-full px-3 py-2 text-sm rounded-xl border border-gray-300 dark:border-zinc-700 bg-gray-50 dark:bg-zinc-950 text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-green-500"
           />
@@ -370,9 +383,19 @@ export default function VocabNotesPanel({
             rows={2}
             value={context}
             onChange={(e) => setContext(e.target.value)}
-            placeholder="Context sentence or note (optional)"
+            placeholder="Sentence / context (optional)"
             aria-label="Context sentence or note"
             className="w-full px-3 py-1.5 text-xs rounded-xl border border-gray-300 dark:border-zinc-700 bg-gray-50 dark:bg-zinc-950 text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-green-500 resize-none"
+          />
+        </div>
+        <div>
+          <input
+            type="text"
+            value={contextTranslation}
+            onChange={(e) => setContextTranslation(e.target.value)}
+            placeholder="Sentence English translation (optional)"
+            aria-label="Sentence English translation"
+            className="w-full px-3 py-1.5 text-xs rounded-xl border border-gray-300 dark:border-zinc-700 bg-gray-50 dark:bg-zinc-950 text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-green-500"
           />
         </div>
 
@@ -446,9 +469,17 @@ export default function VocabNotesPanel({
                     rows={2}
                     value={editContext}
                     onChange={(e) => setEditContext(e.target.value)}
-                    placeholder="Context note"
+                    placeholder="Sentence / context"
                     aria-label="Edit context note"
                     className="w-full px-2.5 py-1 text-xs rounded-lg border border-gray-300 dark:border-zinc-600 bg-white dark:bg-zinc-900 text-gray-900 dark:text-white resize-none"
+                  />
+                  <input
+                    type="text"
+                    value={editContextTranslation}
+                    onChange={(e) => setEditContextTranslation(e.target.value)}
+                    placeholder="Sentence English translation"
+                    aria-label="Edit sentence translation"
+                    className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-gray-300 dark:border-zinc-600 bg-white dark:bg-zinc-900 text-gray-900 dark:text-white"
                   />
                   <div className="flex justify-end gap-2">
                     <button
@@ -490,6 +521,11 @@ export default function VocabNotesPanel({
                       {note.context && (
                         <p className="text-[11px] text-gray-500 dark:text-gray-400 mt-1 italic break-words">
                           &ldquo;{note.context}&rdquo;
+                        </p>
+                      )}
+                      {note.contextTranslation && (
+                        <p className="text-[11px] text-gray-500 dark:text-gray-400 mt-0.5 break-words">
+                          {note.contextTranslation}
                         </p>
                       )}
                     </div>

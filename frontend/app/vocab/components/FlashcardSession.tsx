@@ -265,9 +265,16 @@ export default function FlashcardSession({
               </p>
 
               {currentCard.context && (
-                <p className="text-sm text-gray-600 dark:text-gray-300 italic max-w-lg mx-auto">
-                  &ldquo;{currentCard.context}&rdquo;
-                </p>
+                <div className="space-y-1 max-w-lg mx-auto">
+                  <p className="text-sm text-gray-600 dark:text-gray-300 italic">
+                    &ldquo;{currentCard.context}&rdquo;
+                  </p>
+                  {currentCard.contextTranslation && (
+                    <p className="text-xs text-gray-500 dark:text-gray-400">
+                      {currentCard.contextTranslation}
+                    </p>
+                  )}
+                </div>
               )}
 
               <div className="pt-1 text-xs text-gray-500 dark:text-gray-400">

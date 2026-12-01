@@ -55,6 +55,7 @@ export default function VocabDeckView() {
   const [editTerm, setEditTerm] = useState('');
   const [editTranslation, setEditTranslation] = useState('');
   const [editContext, setEditContext] = useState('');
+  const [editContextTranslation, setEditContextTranslation] = useState('');
   const [isSavingEdit, setIsSavingEdit] = useState(false);
 
   // Flashcard session snapshot
@@ -107,7 +108,13 @@ export default function VocabDeckView() {
       if (statusFilter !== 'all' && item.status !== statusFilter) return false;
       if (videoFilter !== 'all' && item.videoId !== videoFilter) return false;
       if (query) {
-        const haystack = [item.term, item.translation, item.context, item.videoTitle]
+        const haystack = [
+          item.term,
+          item.translation,
+          item.context,
+          item.contextTranslation,
+          item.videoTitle,
+        ]
           .filter(Boolean)
           .join(' ')
           .toLowerCase();
@@ -141,7 +148,14 @@ export default function VocabDeckView() {
 
   const handlePatchItem = async (
     item: VocabItem,
-    patch: { term?: string; translation?: string; context?: string; inDeck?: boolean; status?: VocabStatus }
+    patch: {
+      term?: string;
+      translation?: string;
+      context?: string;
+      contextTranslation?: string;
+      inDeck?: boolean;
+      status?: VocabStatus;
+    }
   ) => {
     setError('');
     try {
@@ -163,6 +177,7 @@ export default function VocabDeckView() {
     setEditTerm(item.term);
     setEditTranslation(item.translation);
     setEditContext(item.context || '');
+    setEditContextTranslation(item.contextTranslation || '');
   };
 
   const handleSaveEdit = async (item: VocabItem) => {
@@ -174,6 +189,7 @@ export default function VocabDeckView() {
         term: trimmedTerm,
         translation: editTranslation.trim(),
         context: editContext.trim(),
+        contextTranslation: editContextTranslation.trim(),
       });
       setEditingId(null);
     } finally {
@@ -472,6 +488,14 @@ export default function VocabDeckView() {
                     aria-label="Edit context"
                     className="w-full px-3 py-2 text-xs rounded-xl border border-gray-300 dark:border-zinc-600 bg-gray-50 dark:bg-zinc-950 text-gray-900 dark:text-white"
                   />
+                  <input
+                    type="text"
+                    value={editContextTranslation}
+                    onChange={(e) => setEditContextTranslation(e.target.value)}
+                    placeholder="Sentence English translation (optional)"
+                    aria-label="Edit sentence translation"
+                    className="w-full px-3 py-2 text-xs rounded-xl border border-gray-300 dark:border-zinc-600 bg-gray-50 dark:bg-zinc-950 text-gray-900 dark:text-white"
+                  />
                   <div className="flex justify-end gap-2">
                     <button
                       type="button"
@@ -511,6 +535,11 @@ export default function VocabDeckView() {
                     {item.context && (
                       <p className="text-xs text-gray-500 dark:text-gray-400 italic">
                         &ldquo;{item.context}&rdquo;
+                      </p>
+                    )}
+                    {item.contextTranslation && (
+                      <p className="text-xs text-gray-500 dark:text-gray-400">
+                        {item.contextTranslation}
                       </p>
                     )}
 

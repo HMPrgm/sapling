@@ -16,7 +16,7 @@ interface VocabReviewModalProps {
   onClose: () => void;
   onUpdateNote: (
     id: string,
-    patch: { term: string; translation: string; context: string }
+    patch: { term: string; translation: string; context: string; contextTranslation?: string }
   ) => Promise<void>;
   onAddToDeck: (ids: string[]) => Promise<VocabItem[]>;
 }
@@ -63,6 +63,7 @@ function VocabReviewDialogContent({
   const [editTerm, setEditTerm] = useState('');
   const [editTranslation, setEditTranslation] = useState('');
   const [editContext, setEditContext] = useState('');
+  const [editContextTranslation, setEditContextTranslation] = useState('');
   const [isSavingEdit, setIsSavingEdit] = useState(false);
 
   const [isAddingToDeck, setIsAddingToDeck] = useState(false);
@@ -106,6 +107,7 @@ function VocabReviewDialogContent({
     setEditTerm(note.term);
     setEditTranslation(note.translation);
     setEditContext(note.context || '');
+    setEditContextTranslation(note.contextTranslation || '');
   };
 
   const handleSaveEdit = async (id: string) => {
@@ -118,6 +120,7 @@ function VocabReviewDialogContent({
         term: trimmed,
         translation: editTranslation.trim(),
         context: editContext.trim(),
+        contextTranslation: editContextTranslation.trim(),
       });
       setEditingId(null);
     } catch {
@@ -233,8 +236,16 @@ function VocabReviewDialogContent({
                         type="text"
                         value={editContext}
                         onChange={(e) => setEditContext(e.target.value)}
-                        placeholder="Context note"
+                        placeholder="Sentence / context"
                         aria-label="Edit context"
+                        className="w-full px-3 py-1.5 text-xs rounded-lg border border-gray-300 dark:border-zinc-600 bg-white dark:bg-zinc-900 text-gray-900 dark:text-white"
+                      />
+                      <input
+                        type="text"
+                        value={editContextTranslation}
+                        onChange={(e) => setEditContextTranslation(e.target.value)}
+                        placeholder="Sentence English translation"
+                        aria-label="Edit sentence translation"
                         className="w-full px-3 py-1.5 text-xs rounded-lg border border-gray-300 dark:border-zinc-600 bg-white dark:bg-zinc-900 text-gray-900 dark:text-white"
                       />
                       <div className="flex justify-end gap-2">
@@ -286,6 +297,11 @@ function VocabReviewDialogContent({
                         {note.context && (
                           <p className="text-[11px] text-gray-500 dark:text-gray-400 mt-1 italic">
                             &ldquo;{note.context}&rdquo;
+                          </p>
+                        )}
+                        {note.contextTranslation && (
+                          <p className="text-[11px] text-gray-500 dark:text-gray-400 mt-0.5">
+                            {note.contextTranslation}
                           </p>
                         )}
                       </div>

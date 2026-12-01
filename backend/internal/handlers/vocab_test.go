@@ -163,7 +163,7 @@ func TestVocabCRUDFiltersDeckAndIsolation(t *testing.T) {
 	cookieB := authCookieForUser(t, sessions, "user-b")
 
 	// 1. Create a vocab note (auto-enriches title, dialect, level from VideoStore)
-	body := `{"videoId":"ZjxhGCbznis","term":"gezellig","translation":"cozy","context":"Het was heel gezellig.","timestampSec":74}`
+	body := `{"videoId":"ZjxhGCbznis","term":"gezellig","translation":"cozy","context":"Het was heel gezellig.","contextTranslation":"It was very cozy.","timestampSec":74}`
 	createReq := httptest.NewRequest(http.MethodPost, "/api/vocab", strings.NewReader(body))
 	createReq.AddCookie(cookieA)
 	createRec := httptest.NewRecorder()
@@ -224,8 +224,8 @@ func TestVocabCRUDFiltersDeckAndIsolation(t *testing.T) {
 		t.Fatalf("expected 200 from AddToDeck, got %d: %s", deckRec.Code, deckRec.Body.String())
 	}
 
-	// 5. Partial update (status -> known)
-	patchReq := httptest.NewRequest(http.MethodPatch, "/api/vocab/"+item.ID, strings.NewReader(`{"status":"known","translation":"cozy, convivial"}`))
+	// 5. Partial update (status -> known, contextTranslation)
+	patchReq := httptest.NewRequest(http.MethodPatch, "/api/vocab/"+item.ID, strings.NewReader(`{"status":"known","translation":"cozy, convivial","contextTranslation":"It really was cozy."}`))
 	patchReq.AddCookie(cookieA)
 	patchRec := httptest.NewRecorder()
 	mux.ServeHTTP(patchRec, patchReq)
@@ -238,7 +238,7 @@ func TestVocabCRUDFiltersDeckAndIsolation(t *testing.T) {
 	if err := json.NewDecoder(patchRec.Body).Decode(&patchResp); err != nil {
 		t.Fatalf("decode patch response: %v", err)
 	}
-	if !patchResp.Item.InDeck || patchResp.Item.Status != models.VocabStatusKnown || patchResp.Item.Translation != "cozy, convivial" {
+	if !patchResp.Item.InDeck || patchResp.Item.Status != models.VocabStatusKnown || patchResp.Item.Translation != "cozy, convivial" || patchResp.Item.ContextTranslation != "It really was cozy." {
 		t.Fatalf("unexpected patched item: %+v", patchResp.Item)
 	}
 
@@ -279,25 +279,26 @@ func TestVocabExportFormats(t *testing.T) {
 
 	now := time.Date(2026, 11, 30, 10, 0, 0, 0, time.UTC)
 	if err := vocabStore.SaveVocab(context.Background(), models.VocabItem{
-		ID:           "v-nl",
-		UserID:       "user-export",
-		VideoID:      "ZjxhGCbznis",
-		VideoTitle:   "Street, Interview",
-		Dialect:      "nl",
-		Level:        "B1",
-		Term:         "alstublieft",
-		Translation:  "please",
-		Context:      "Koffie, alstublieft",
-		TimestampSec: 95,
-		InDeck:       true,
-		Status:       models.VocabStatusLearning,
-		CreatedAt:    now,
-		UpdatedAt:    now,
+		ID:                 "v-nl",
+		UserID:             "user-export",
+		VideoID:            "ZjxhGCbznis",
+		VideoTitle:         "Street, Interview",
+		Dialect:            "nl",
+		Level:              "B1",
+		Term:               "alstublieft",
+		Translation:        "please",
+		Context:            "Koffie, alstublieft",
+		ContextTranslation: "Coffee, please",
+		TimestampSec:       95,
+		InDeck:             true,
+		Status:             models.VocabStatusLearning,
+		CreatedAt:          now,
+		UpdatedAt:          now,
 	}); err != nil {
 		t.Fatalf("seed vocab: %v", err)
 	}
 
-	// CSV
+	// CSV (default columns including Sentence Translation)
 	csvReq := httptest.NewRequest(http.MethodGet, "/api/vocab/export?format=csv", nil)
 	csvReq.AddCookie(cookie)
 	csvRec := httptest.NewRecorder()
@@ -312,8 +313,24 @@ func TestVocabExportFormats(t *testing.T) {
 	if err != nil || len(rows) != 2 {
 		t.Fatalf("expected 2 CSV rows, got %d (err=%v)", len(rows), err)
 	}
-	if rows[1][0] != "alstublieft" || rows[1][3] != "Dutch" || rows[1][6] != "1:35" {
+	if rows[1][0] != "alstublieft" || rows[1][3] != "Coffee, please" || rows[1][4] != "Dutch" || rows[1][7] != "1:35" {
 		t.Fatalf("unexpected CSV row: %+v", rows[1])
+	}
+
+	// CSV with custom field selection
+	filteredCSVReq := httptest.NewRequest(http.MethodGet, "/api/vocab/export?format=csv&fields=term,contextTranslation,dialect", nil)
+	filteredCSVReq.AddCookie(cookie)
+	filteredCSVRec := httptest.NewRecorder()
+	mux.ServeHTTP(filteredCSVRec, filteredCSVReq)
+	if filteredCSVRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for filtered CSV, got %d", filteredCSVRec.Code)
+	}
+	filteredRows, err := csv.NewReader(bytes.NewReader(filteredCSVRec.Body.Bytes())).ReadAll()
+	if err != nil || len(filteredRows) != 2 {
+		t.Fatalf("expected 2 filtered CSV rows, got %d (err=%v)", len(filteredRows), err)
+	}
+	if len(filteredRows[0]) != 3 || filteredRows[0][1] != "Sentence Translation" || filteredRows[1][1] != "Coffee, please" || filteredRows[1][2] != "Dutch" {
+		t.Fatalf("unexpected filtered CSV rows: %+v", filteredRows)
 	}
 
 	// TSV
@@ -340,7 +357,7 @@ func TestVocabExportFormats(t *testing.T) {
 	if !strings.HasPrefix(ankiBody, "#separator:tab\n#html:false\n#tags column:4\n") {
 		t.Fatalf("missing Anki headers in %q", ankiBody)
 	}
-	if !strings.Contains(ankiBody, "alstublieft\tplease — Koffie, alstublieft\tStreet, Interview @ 1:35\tsapling dutch B1\n") {
+	if !strings.Contains(ankiBody, "alstublieft\tplease — Koffie, alstublieft — Coffee, please\tStreet, Interview @ 1:35\tsapling dutch B1\n") {
 		t.Fatalf("unexpected Anki row in %q", ankiBody)
 	}
 
@@ -356,8 +373,20 @@ func TestVocabExportFormats(t *testing.T) {
 	if !strings.HasPrefix(ankiClozeBody, "#separator:tab\n#html:false\n#notetype:Cloze\n#tags column:3\n") {
 		t.Fatalf("missing Anki Cloze headers in %q", ankiClozeBody)
 	}
-	if !strings.Contains(ankiClozeBody, "Koffie, {{c1::alstublieft}}\tplease — Street, Interview @ 1:35\tsapling dutch B1\n") {
+	if !strings.Contains(ankiClozeBody, "Koffie, {{c1::alstublieft}}\tplease — Coffee, please — Street, Interview @ 1:35\tsapling dutch B1\n") {
 		t.Fatalf("unexpected Anki Cloze row in %q", ankiClozeBody)
+	}
+
+	// Anki (.txt) with custom field selection (only term + contextTranslation + dialect)
+	ankiFieldsReq := httptest.NewRequest(http.MethodGet, "/api/vocab/export?format=anki&fields=term,contextTranslation,dialect", nil)
+	ankiFieldsReq.AddCookie(cookie)
+	ankiFieldsRec := httptest.NewRecorder()
+	mux.ServeHTTP(ankiFieldsRec, ankiFieldsReq)
+	if ankiFieldsRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for filtered Anki, got %d", ankiFieldsRec.Code)
+	}
+	if !strings.Contains(ankiFieldsRec.Body.String(), "alstublieft\tCoffee, please\tDutch\tsapling dutch\n") {
+		t.Fatalf("unexpected filtered Anki row in %q", ankiFieldsRec.Body.String())
 	}
 
 	// Invalid format
@@ -367,6 +396,15 @@ func TestVocabExportFormats(t *testing.T) {
 	mux.ServeHTTP(badRec, badReq)
 	if badRec.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 for invalid export format, got %d", badRec.Code)
+	}
+
+	// Invalid fields
+	badFieldsReq := httptest.NewRequest(http.MethodGet, "/api/vocab/export?format=csv&fields=nonexistent", nil)
+	badFieldsReq.AddCookie(cookie)
+	badFieldsRec := httptest.NewRecorder()
+	mux.ServeHTTP(badFieldsRec, badFieldsReq)
+	if badFieldsRec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for invalid export fields, got %d", badFieldsRec.Code)
 	}
 
 	// Invalid cardFormat

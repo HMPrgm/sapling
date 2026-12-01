@@ -257,3 +257,77 @@ func TestBuildAnkiPackageWithFormatCloze(t *testing.T) {
 		t.Fatalf("unexpected cloze fallback flds2: %q", flds2)
 	}
 }
+
+func TestBuildAnkiPackageWithOptionsFieldSelection(t *testing.T) {
+	now := time.Date(2026, 11, 30, 13, 0, 0, 0, time.UTC)
+	items := []models.VocabItem{
+		{
+			ID:                 "sel-1",
+			VideoID:            "ZjxhGCbznis",
+			VideoTitle:         "Utrecht Walk",
+			Dialect:            "nl",
+			Level:              "A1",
+			Term:               "gezellig",
+			Translation:        "cozy",
+			Context:            "Het was heel gezellig.",
+			ContextTranslation: "It was very cozy.",
+			TimestampSec:       74,
+		},
+	}
+
+	opts := ExportOptions{
+		CardFormat: AnkiCardFormatBasic,
+		Fields: []ExportField{
+			ExportFieldTerm,
+			ExportFieldContextTranslation,
+			ExportFieldDialect,
+		},
+	}
+
+	pkgBytes, err := BuildAnkiPackageWithOptions("Custom Fields", items, opts, now)
+	if err != nil {
+		t.Fatalf("BuildAnkiPackageWithOptions failed: %v", err)
+	}
+
+	zr, err := zip.NewReader(bytes.NewReader(pkgBytes), int64(len(pkgBytes)))
+	if err != nil {
+		t.Fatalf("open zip: %v", err)
+	}
+
+	var dbBytes []byte
+	for _, f := range zr.File {
+		if f.Name == "collection.anki2" {
+			rc, openErr := f.Open()
+			if openErr != nil {
+				t.Fatalf("open collection.anki2: %v", openErr)
+			}
+			var buf bytes.Buffer
+			_, _ = buf.ReadFrom(rc)
+			_ = rc.Close()
+			dbBytes = buf.Bytes()
+		}
+	}
+
+	tmpDB := filepath.Join(t.TempDir(), "fields.anki2")
+	if err := os.WriteFile(tmpDB, dbBytes, 0o600); err != nil {
+		t.Fatalf("write temp db: %v", err)
+	}
+
+	db, err := sql.Open("sqlite", tmpDB)
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	defer db.Close()
+
+	var flds, tags string
+	if err := db.QueryRow(`SELECT flds, tags FROM notes WHERE sfld = 'gezellig'`).Scan(&flds, &tags); err != nil {
+		t.Fatalf("query note: %v", err)
+	}
+	wantFlds := "gezellig" + ankiUnitSep + "It was very cozy." + ankiUnitSep + "Dutch"
+	if flds != wantFlds {
+		t.Fatalf("unexpected flds: got %q, want %q", flds, wantFlds)
+	}
+	if tags != " sapling dutch " {
+		t.Fatalf("expected only sapling and dutch tags when level is excluded, got %q", tags)
+	}
+}
