@@ -30,6 +30,38 @@ export type UserSettingsPatch = Partial<
 export const MAX_DAILY_NEW_LIMIT = 500;
 export const MAX_DAILY_REVIEW_LIMIT = 2000;
 
+export const CLOZE_FRONT_HINT_OPTIONS: {
+  value: ClozeFrontHint;
+  label: string;
+  shortLabel: string;
+  description: string;
+}[] = [
+  {
+    value: 'sentence_translation',
+    label: 'Sentence English translation',
+    shortLabel: 'Sentence clue',
+    description: 'Shows the [...] sentence with its English translation underneath.',
+  },
+  {
+    value: 'blank_only',
+    label: 'Blank only ([...])',
+    shortLabel: 'Blank only',
+    description: 'Pure context recall with no front translation and an optional Show clue button.',
+  },
+  {
+    value: 'word_translation',
+    label: 'Inline word translation clue',
+    shortLabel: 'Word clue',
+    description: 'Shows the missing word English meaning inside the blank ([... (cozy)]).',
+  },
+  {
+    value: 'both_translations',
+    label: 'Word + sentence English translations',
+    shortLabel: 'Word + sentence',
+    description: 'Shows both the inline word clue and the English sentence translation.',
+  },
+];
+
 export const DEFAULT_USER_SETTINGS: UserSettings = {
   defaultCardMode: 'cloze',
   clozeFrontHint: 'sentence_translation',
@@ -40,6 +72,9 @@ export const DEFAULT_USER_SETTINGS: UserSettings = {
 
 const SETTINGS_STORAGE_KEY = 'sapling_user_settings_v1';
 const SETTINGS_CHANGE_EVENT = 'sapling:user-settings-change';
+
+let cachedSettingsRaw: string | null | undefined;
+let cachedSettingsSnapshot: UserSettings = DEFAULT_USER_SETTINGS;
 
 const VALID_CLOZE_HINTS = new Set<ClozeFrontHint>([
   'sentence_translation',
@@ -84,13 +119,23 @@ export function normalizeUserSettings(raw?: Partial<UserSettings> | null): UserS
   };
 }
 
-/** Reads saved settings from localStorage (used for guests and initial offline mirror). */
+/** Reads saved settings from localStorage with referential stability for useSyncExternalStore. */
 export function loadLocalUserSettings(): UserSettings {
   if (typeof window === 'undefined') return DEFAULT_USER_SETTINGS;
   try {
     const raw = window.localStorage.getItem(SETTINGS_STORAGE_KEY);
-    if (!raw) return DEFAULT_USER_SETTINGS;
-    return normalizeUserSettings(JSON.parse(raw) as Partial<UserSettings>);
+    if (!raw) {
+      cachedSettingsRaw = null;
+      cachedSettingsSnapshot = DEFAULT_USER_SETTINGS;
+      return DEFAULT_USER_SETTINGS;
+    }
+    if (raw === cachedSettingsRaw) {
+      return cachedSettingsSnapshot;
+    }
+    const parsed = normalizeUserSettings(JSON.parse(raw) as Partial<UserSettings>);
+    cachedSettingsRaw = raw;
+    cachedSettingsSnapshot = parsed;
+    return parsed;
   } catch {
     return DEFAULT_USER_SETTINGS;
   }
@@ -102,7 +147,10 @@ export function saveLocalUserSettings(settings: UserSettings): UserSettings {
   saveCardModePreference(normalized.defaultCardMode);
   if (typeof window === 'undefined') return normalized;
   try {
-    window.localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(normalized));
+    const serialized = JSON.stringify(normalized);
+    cachedSettingsRaw = serialized;
+    cachedSettingsSnapshot = normalized;
+    window.localStorage.setItem(SETTINGS_STORAGE_KEY, serialized);
     window.dispatchEvent(new Event(SETTINGS_CHANGE_EVENT));
   } catch {
     // Ignore storage quota or private mode restrictions.
@@ -143,9 +191,11 @@ export async function updateUserSettings(
   patch: UserSettingsPatch,
   options?: { isAuthenticated?: boolean }
 ): Promise<UserSettings> {
+  const optimistic = saveLocalUserSettings(
+    normalizeUserSettings({ ...loadLocalUserSettings(), ...patch })
+  );
   if (options?.isAuthenticated === false) {
-    const merged = normalizeUserSettings({ ...loadLocalUserSettings(), ...patch });
-    return saveLocalUserSettings(merged);
+    return optimistic;
   }
 
   const res = await fetch('/api/settings', {
@@ -155,8 +205,7 @@ export async function updateUserSettings(
     body: JSON.stringify(patch),
   });
   if (res.status === 401) {
-    const merged = normalizeUserSettings({ ...loadLocalUserSettings(), ...patch });
-    return saveLocalUserSettings(merged);
+    return optimistic;
   }
   if (!res.ok) {
     throw new Error('Failed to update user settings');

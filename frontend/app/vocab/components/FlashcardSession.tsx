@@ -13,6 +13,10 @@ import {
   countQueueBuckets,
   formatTimestamp,
 } from '../../lib/vocab';
+import {
+  CLOZE_FRONT_HINT_OPTIONS,
+  ClozeFrontHint,
+} from '../../lib/settings';
 import { splitClozeSentence } from '../../lib/vocabExport';
 
 export type StudyMode = 'due' | 'practice';
@@ -58,13 +62,39 @@ export function CardModeToggle({
   );
 }
 
+/** Compact selector for choosing which clue appears on the front of a Cloze deletion card. */
+export function ClozeFrontHintSelect({
+  hint,
+  onChange,
+}: {
+  hint: ClozeFrontHint;
+  onChange: (nextHint: ClozeFrontHint) => void;
+}) {
+  return (
+    <select
+      aria-label="Cloze front clue"
+      value={hint}
+      onChange={(e) => onChange(e.target.value as ClozeFrontHint)}
+      className="px-2.5 py-1 rounded-full border border-gray-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-[11px] font-medium text-gray-700 dark:text-gray-200 cursor-pointer"
+    >
+      {CLOZE_FRONT_HINT_OPTIONS.map((opt) => (
+        <option key={opt.value} value={opt.value}>
+          {opt.shortLabel}
+        </option>
+      ))}
+    </select>
+  );
+}
+
 interface FlashcardSessionProps {
   initialCards: VocabItem[];
   mode: StudyMode;
   initialCardMode?: CardMode;
+  initialClozeFrontHint?: ClozeFrontHint;
   initialPreviews?: Record<string, RatingPreviewMap>;
   initialStats?: ReviewStats;
   onCardModeChange?: (mode: CardMode) => void;
+  onClozeFrontHintChange?: (hint: ClozeFrontHint) => void;
   onReviewCard: (item: VocabItem, rating: ReviewRating) => Promise<ReviewVocabResponse>;
   onExit: () => void;
 }
@@ -129,19 +159,22 @@ export default function FlashcardSession({
   initialCards,
   mode,
   initialCardMode = 'cloze',
+  initialClozeFrontHint = 'sentence_translation',
   initialPreviews = {},
   initialStats,
   onCardModeChange,
+  onClozeFrontHintChange,
   onReviewCard,
   onExit,
 }: FlashcardSessionProps) {
   const [queue, setQueue] = useState<VocabItem[]>(initialCards);
   const [practiceIndex, setPracticeIndex] = useState(0);
   const [cardMode, setCardMode] = useState<CardMode>(initialCardMode);
+  const [clozeFrontHint, setClozeFrontHint] = useState<ClozeFrontHint>(initialClozeFrontHint);
   const [previewsById, setPreviewsById] = useState<Record<string, RatingPreviewMap>>(initialPreviews);
   const [stats, setStats] = useState<ReviewStats | undefined>(initialStats);
   const [isFlipped, setIsFlipped] = useState(false);
-  const [showSentenceHint, setShowSentenceHint] = useState(false);
+  const [showFrontClue, setShowFrontClue] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [reviewedCount, setReviewedCount] = useState(0);
@@ -181,8 +214,14 @@ export default function FlashcardSession({
 
   const handleCardModeChange = (nextMode: CardMode) => {
     setCardMode(nextMode);
-    setShowSentenceHint(false);
+    setShowFrontClue(false);
     onCardModeChange?.(nextMode);
+  };
+
+  const handleClozeFrontHintChange = (nextHint: ClozeFrontHint) => {
+    setClozeFrontHint(nextHint);
+    setShowFrontClue(false);
+    onClozeFrontHintChange?.(nextHint);
   };
 
   const handleRate = useCallback(
@@ -204,7 +243,7 @@ export default function FlashcardSession({
         setReviewedCount((prev) => prev + 1);
         setRatingCounts((prev) => ({ ...prev, [rating]: prev[rating] + 1 }));
         setIsFlipped(false);
-        setShowSentenceHint(false);
+        setShowFrontClue(false);
 
         if (mode === 'due') {
           setQueue((prev) => {
@@ -248,7 +287,7 @@ export default function FlashcardSession({
     setQueue((prev) => shuffleCards(prev));
     setPracticeIndex(0);
     setIsFlipped(false);
-    setShowSentenceHint(false);
+    setShowFrontClue(false);
     setIsComplete(false);
   };
 
@@ -259,7 +298,10 @@ export default function FlashcardSession({
       const target = event.target as HTMLElement | null;
       if (
         target &&
-        (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'A')
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.tagName === 'A')
       ) {
         return;
       }
@@ -321,7 +363,7 @@ export default function FlashcardSession({
                 onClick={() => {
                   setPracticeIndex(0);
                   setIsFlipped(false);
-                  setShowSentenceHint(false);
+                  setShowFrontClue(false);
                   setIsComplete(false);
                 }}
                 className="px-4 py-2 rounded-full border border-gray-300 dark:border-zinc-600 text-xs font-semibold text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-zinc-800 cursor-pointer"
@@ -402,6 +444,9 @@ export default function FlashcardSession({
             </span>
           )}
           <CardModeToggle mode={cardMode} onChange={handleCardModeChange} />
+          {cardMode === 'cloze' && (
+            <ClozeFrontHintSelect hint={clozeFrontHint} onChange={handleClozeFrontHintChange} />
+          )}
           <button
             type="button"
             onClick={handleShuffle}
@@ -464,62 +509,116 @@ export default function FlashcardSession({
 
           <div className="my-auto py-8 text-center space-y-5">
             {effectiveCardMode === 'cloze' && clozeParts ? (
-              <>
-                <h2 className="text-2xl sm:text-3xl font-semibold leading-relaxed text-gray-900 dark:text-white max-w-xl mx-auto break-words">
-                  {clozeParts.before}
-                  {!isFlipped ? (
-                    <span
-                      aria-label={
-                        currentCard.term.trim().includes(' ')
-                          ? 'Missing phrase'
-                          : 'Missing word'
-                      }
-                      title={
-                        clozeParts.matchedInSentence
-                          ? undefined
-                          : 'Saved form differs from inflected word in sentence'
-                      }
-                      className="inline-block px-2 py-0.5 mx-0.5 rounded-md bg-blue-100 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 font-bold tracking-wide border border-blue-200 dark:border-blue-800"
-                    >
-                      [...]
-                    </span>
-                  ) : (
-                    <mark className="px-1.5 py-0.5 rounded-md bg-green-100 dark:bg-green-950/70 text-green-800 dark:text-green-300 font-bold">
-                      {clozeParts.match}
-                    </mark>
-                  )}
-                  {clozeParts.after}
-                </h2>
+              (() => {
+                const wordHint = currentCard.translation?.trim() || '';
+                const showsInlineWordHint =
+                  clozeFrontHint === 'word_translation' || clozeFrontHint === 'both_translations';
+                const clozeBlankText =
+                  showsInlineWordHint && wordHint ? `[... (${wordHint})]` : '[...]';
+                const showsSentenceTranslationOnFront =
+                  clozeFrontHint === 'sentence_translation' ||
+                  clozeFrontHint === 'both_translations';
 
-                {currentCard.contextTranslation && (
-                  <p className="text-sm sm:text-base text-gray-600 dark:text-gray-300 max-w-lg mx-auto">
-                    {currentCard.contextTranslation}
-                  </p>
-                )}
-
-                {isFlipped && (
-                  <div className="space-y-4">
-                    <hr className="border-gray-200 dark:border-zinc-800 max-w-md mx-auto" />
-
-                    <div className="space-y-1">
-                      <p className="text-xl font-semibold text-green-700 dark:text-green-400">
-                        {currentCard.term}
-                        {currentCard.translation && (
-                          <>
-                            <span className="text-gray-400 dark:text-zinc-500 font-normal">
-                              {' — '}
-                            </span>
-                            <span>{currentCard.translation}</span>
-                          </>
-                        )}
-                      </p>
-                      {!currentCard.translation && (
-                        <p className="text-xs italic text-gray-400">No word translation saved</p>
+                return (
+                  <>
+                    <h2 className="text-2xl sm:text-3xl font-semibold leading-relaxed text-gray-900 dark:text-white max-w-xl mx-auto break-words">
+                      {clozeParts.before}
+                      {!isFlipped ? (
+                        <span
+                          aria-label={
+                            currentCard.term.trim().includes(' ')
+                              ? 'Missing phrase'
+                              : 'Missing word'
+                          }
+                          title={
+                            clozeParts.matchedInSentence
+                              ? undefined
+                              : 'Saved form differs from inflected word in sentence'
+                          }
+                          className="inline-block px-2 py-0.5 mx-0.5 rounded-md bg-blue-100 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 font-bold tracking-wide border border-blue-200 dark:border-blue-800"
+                        >
+                          {clozeBlankText}
+                        </span>
+                      ) : (
+                        <mark className="px-1.5 py-0.5 rounded-md bg-green-100 dark:bg-green-950/70 text-green-800 dark:text-green-300 font-bold">
+                          {clozeParts.match}
+                        </mark>
                       )}
-                    </div>
-                  </div>
-                )}
-              </>
+                      {clozeParts.after}
+                    </h2>
+
+                    {!isFlipped ? (
+                      <>
+                        {showsSentenceTranslationOnFront && currentCard.contextTranslation && (
+                          <p className="text-sm sm:text-base text-gray-600 dark:text-gray-300 max-w-lg mx-auto">
+                            {currentCard.contextTranslation}
+                          </p>
+                        )}
+                        {clozeFrontHint === 'blank_only' &&
+                          (currentCard.contextTranslation || wordHint) && (
+                            <div>
+                              {showFrontClue ? (
+                                <div className="space-y-1 max-w-lg mx-auto">
+                                  {wordHint && (
+                                    <p className="text-sm font-medium text-blue-700 dark:text-blue-300">
+                                      Clue: {wordHint}
+                                    </p>
+                                  )}
+                                  {currentCard.contextTranslation && (
+                                    <p className="text-sm sm:text-base text-gray-600 dark:text-gray-300">
+                                      {currentCard.contextTranslation}
+                                    </p>
+                                  )}
+                                </div>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setShowFrontClue(true);
+                                  }}
+                                  className="text-xs text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                                >
+                                  Show clue
+                                </button>
+                              )}
+                            </div>
+                          )}
+                      </>
+                    ) : (
+                      <>
+                        {currentCard.contextTranslation && (
+                          <p className="text-sm sm:text-base text-gray-600 dark:text-gray-300 max-w-lg mx-auto">
+                            {currentCard.contextTranslation}
+                          </p>
+                        )}
+                        <div className="space-y-4">
+                          <hr className="border-gray-200 dark:border-zinc-800 max-w-md mx-auto" />
+
+                          <div className="space-y-1">
+                            <p className="text-xl font-semibold text-green-700 dark:text-green-400">
+                              {currentCard.term}
+                              {currentCard.translation && (
+                                <>
+                                  <span className="text-gray-400 dark:text-zinc-500 font-normal">
+                                    {' — '}
+                                  </span>
+                                  <span>{currentCard.translation}</span>
+                                </>
+                              )}
+                            </p>
+                            {!currentCard.translation && (
+                              <p className="text-xs italic text-gray-400">
+                                No word translation saved
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                      </>
+                    )}
+                  </>
+                );
+              })()
             ) : (
               <>
                 <h2 className="text-3xl sm:text-4xl font-bold text-gray-900 dark:text-white break-words">
@@ -530,7 +629,7 @@ export default function FlashcardSession({
                   <div className="space-y-3">
                     {currentCard.context && (
                       <div>
-                        {showSentenceHint ? (
+                        {showFrontClue ? (
                           <p className="text-sm text-gray-600 dark:text-gray-400 italic max-w-md mx-auto">
                             &ldquo;{currentCard.context}&rdquo;
                           </p>
@@ -539,7 +638,7 @@ export default function FlashcardSession({
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation();
-                              setShowSentenceHint(true);
+                              setShowFrontClue(true);
                             }}
                             className="text-xs text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
                           >

@@ -6,7 +6,19 @@ import { useAuth } from '../../components/AuthProvider';
 import VideoBadges from '../../components/VideoBadges';
 import VocabExportMenu from '../../components/VocabExportMenu';
 import { splitClozeSentence } from '../../lib/vocabExport';
-import FlashcardSession, { CardModeToggle, StudyMode } from './FlashcardSession';
+import {
+  ClozeFrontHint,
+  DEFAULT_USER_SETTINGS,
+  fetchUserSettings,
+  loadLocalUserSettings,
+  subscribeLocalUserSettings,
+  updateUserSettings,
+} from '../../lib/settings';
+import FlashcardSession, {
+  CardModeToggle,
+  ClozeFrontHintSelect,
+  StudyMode,
+} from './FlashcardSession';
 import {
   CardMode,
   DueQueueCounts,
@@ -20,12 +32,9 @@ import {
   fetchVocabLibrary,
   formatDueBadge,
   formatTimestamp,
-  getSavedCardModePreference,
   isVocabItemDue,
   reviewVocabCard,
-  saveCardModePreference,
   sortDueVocabItems,
-  subscribeCardModePreference,
   updateVocabNote,
 } from '../../lib/vocab';
 
@@ -72,12 +81,13 @@ export default function VocabDeckView() {
   const [editContextTranslation, setEditContextTranslation] = useState('');
   const [isSavingEdit, setIsSavingEdit] = useState(false);
 
-  // Flashcard session snapshot + SM-2 queue state
-  const preferredCardMode = useSyncExternalStore(
-    subscribeCardModePreference,
-    getSavedCardModePreference,
-    (): CardMode => 'cloze'
+  // Flashcard session snapshot + SM-2 queue & persisted settings state
+  const userSettings = useSyncExternalStore(
+    subscribeLocalUserSettings,
+    loadLocalUserSettings,
+    () => DEFAULT_USER_SETTINGS
   );
+  const preferredCardMode = userSettings.defaultCardMode;
   const [studySession, setStudySession] = useState<{
     cards: VocabItem[];
     mode: StudyMode;
@@ -86,7 +96,15 @@ export default function VocabDeckView() {
   const [reviewStats, setReviewStats] = useState<ReviewStats | undefined>(undefined);
 
   const handleCardModeChange = (nextMode: CardMode) => {
-    saveCardModePreference(nextMode);
+    void updateUserSettings({ defaultCardMode: nextMode }, { isAuthenticated: Boolean(user) }).catch(
+      () => {}
+    );
+  };
+
+  const handleClozeFrontHintChange = (nextHint: ClozeFrontHint) => {
+    void updateUserSettings({ clozeFrontHint: nextHint }, { isAuthenticated: Boolean(user) }).catch(
+      () => {}
+    );
   };
 
   useEffect(() => {
@@ -95,7 +113,10 @@ export default function VocabDeckView() {
     let cancelled = false;
     const load = async () => {
       try {
-        const library = await fetchVocabLibrary({ includePreviews: true });
+        const [library] = await Promise.all([
+          fetchVocabLibrary({ includePreviews: true }),
+          fetchUserSettings().catch(() => null),
+        ]);
         if (!cancelled) {
           setItems(library.items);
           if (library.ratingPreviews) setPreviewsById(library.ratingPreviews);
@@ -307,9 +328,11 @@ export default function VocabDeckView() {
         initialCards={studySession.cards}
         mode={studySession.mode}
         initialCardMode={preferredCardMode}
+        initialClozeFrontHint={userSettings.clozeFrontHint}
         initialPreviews={previewsById}
         initialStats={reviewStats}
         onCardModeChange={handleCardModeChange}
+        onClozeFrontHintChange={handleClozeFrontHintChange}
         onReviewCard={handleReviewCard}
         onExit={() => {
           setStudySession(null);
@@ -360,6 +383,12 @@ export default function VocabDeckView() {
 
         <div className="flex flex-wrap items-center gap-2 self-start sm:self-center">
           <CardModeToggle mode={preferredCardMode} onChange={handleCardModeChange} />
+          {preferredCardMode === 'cloze' && (
+            <ClozeFrontHintSelect
+              hint={userSettings.clozeFrontHint}
+              onChange={handleClozeFrontHintChange}
+            />
+          )}
           <button
             type="button"
             disabled={dueFilteredItems.length === 0}
