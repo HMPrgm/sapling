@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"sapling/internal/auth"
 	"sapling/internal/models"
+	"sapling/internal/srs"
 	"sapling/internal/store"
 	"strconv"
 	"strings"
@@ -19,6 +20,7 @@ import (
 type VocabHandler struct {
 	Store    store.VocabStore
 	Videos   store.VideoStore
+	Stats    store.ReviewStatsStore
 	Sessions *auth.SessionManager
 }
 
@@ -100,7 +102,32 @@ func parseVocabFilter(r *http.Request) (store.VocabFilter, error) {
 		filter.Status = rawStatus
 	}
 
+	if rawDueOnly := strings.TrimSpace(q.Get("dueOnly")); rawDueOnly != "" {
+		parsedDue, err := strconv.ParseBool(rawDueOnly)
+		if err != nil {
+			return filter, errors.New("dueOnly must be 'true' or 'false'")
+		}
+		filter.DueOnly = parsedDue
+		filter.Now = time.Now().UTC()
+	}
+
 	return filter, nil
+}
+
+func buildRatingPreviewMap(items []models.VocabItem, now time.Time) map[string]map[string]string {
+	out := make(map[string]map[string]string, len(items))
+	for _, item := range items {
+		previews, err := srs.PreviewAllRatings(item, now)
+		if err != nil {
+			continue
+		}
+		perRating := make(map[string]string, len(previews))
+		for _, p := range previews {
+			perRating[string(p.Rating)] = p.IntervalLabel
+		}
+		out[item.ID] = perRating
+	}
+	return out
 }
 
 // ListVocab returns the authenticated user's saved vocabulary items, optionally filtered.
@@ -122,7 +149,29 @@ func (h *VocabHandler) ListVocab(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+	now := time.Now().UTC()
+	if filter.DueOnly {
+		srs.SortDueQueue(items)
+	}
+
+	queueCounts := srs.CountDueQueue(items, now)
+	resp := map[string]any{
+		"items":       items,
+		"queueCounts": queueCounts,
+	}
+
+	if h.Stats != nil {
+		if stats, err := h.Stats.GetReviewStats(r.Context(), userID, now); err == nil {
+			resp["reviewStats"] = stats
+		}
+	}
+
+	includePreviews, _ := strconv.ParseBool(strings.TrimSpace(r.URL.Query().Get("includePreviews")))
+	if filter.DueOnly || includePreviews {
+		resp["ratingPreviews"] = buildRatingPreviewMap(items, now)
+	}
+
+	writeJSON(w, http.StatusOK, resp)
 }
 
 // CreateVocab saves a new vocabulary note for the authenticated user.
@@ -276,6 +325,32 @@ func (h *VocabHandler) UpdateVocab(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		existing.Status = nextStatus
+		now := time.Now().UTC()
+		switch nextStatus {
+		case models.VocabStatusNew:
+			existing.CardState = models.CardStateNew
+			existing.IntervalDays = 0
+			existing.StepIndex = 0
+			existing.DueAt = nil
+		case models.VocabStatusLearning:
+			if existing.CardState == "" || existing.CardState == models.CardStateNew || existing.CardState == models.CardStateReview {
+				existing.CardState = models.CardStateLearning
+				existing.StepIndex = 0
+				dueNow := now
+				existing.DueAt = &dueNow
+			}
+		case models.VocabStatusKnown:
+			if existing.CardState != models.CardStateReview {
+				existing.CardState = models.CardStateReview
+				if existing.IntervalDays <= 0 {
+					existing.IntervalDays = 1
+				}
+				if existing.DueAt == nil {
+					nextDue := now.Add(24 * time.Hour)
+					existing.DueAt = &nextDue
+				}
+			}
+		}
 	}
 
 	existing.UpdatedAt = time.Now().UTC()
@@ -287,6 +362,83 @@ func (h *VocabHandler) UpdateVocab(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusOK, map[string]any{"item": existing})
+}
+
+type reviewVocabRequest struct {
+	Rating string `json:"rating"`
+}
+
+// ReviewVocab applies an SM-2 rating (again, hard, good, easy), updates the card schedule, and records review activity.
+func (h *VocabHandler) ReviewVocab(w http.ResponseWriter, r *http.Request) {
+	userID, ok := h.requireUserID(w, r)
+	if !ok {
+		return
+	}
+
+	vocabID := strings.TrimSpace(r.PathValue("id"))
+	if vocabID == "" {
+		trimmedPath := strings.TrimPrefix(r.URL.Path, "/api/vocab/")
+		vocabID = strings.TrimSpace(strings.TrimSuffix(trimmedPath, "/review"))
+	}
+	if vocabID == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Missing vocab ID"})
+		return
+	}
+
+	var req reviewVocabRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Invalid JSON body"})
+		return
+	}
+	rating, validRating := srs.ParseReviewRating(req.Rating)
+	if !validRating {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "rating must be 'again', 'hard', 'good', or 'easy'"})
+		return
+	}
+
+	existing, err := h.Store.GetVocab(r.Context(), userID, vocabID)
+	if err != nil {
+		if errors.Is(err, store.ErrVocabNotFound) {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "Vocab item not found"})
+			return
+		}
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "Failed to load vocabulary"})
+		return
+	}
+
+	now := time.Now().UTC()
+	wasNewCard := existing.CardState == "" || existing.CardState == models.CardStateNew
+	scheduled, err := srs.ApplyReview(*existing, rating, now)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	store.NormalizeVocabItem(&scheduled.Item)
+
+	if err := h.Store.SaveVocab(r.Context(), scheduled.Item); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "Failed to save scheduled review"})
+		return
+	}
+
+	var stats models.ReviewStats
+	if h.Stats != nil {
+		recorded, statsErr := h.Stats.RecordReview(r.Context(), userID, wasNewCard, now)
+		if statsErr != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "Failed to record review stats"})
+			return
+		}
+		stats = recorded
+	}
+
+	nextPreviews := buildRatingPreviewMap([]models.VocabItem{scheduled.Item}, now)[scheduled.Item.ID]
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"item":          scheduled.Item,
+		"rating":        scheduled.Rating,
+		"intervalLabel": scheduled.IntervalLabel,
+		"nextPreviews":  nextPreviews,
+		"reviewStats":   stats,
+	})
 }
 
 // AddToDeck bulk-promotes the given vocab IDs into the user's study deck.

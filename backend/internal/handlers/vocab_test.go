@@ -9,11 +9,34 @@ import (
 	"net/http/httptest"
 	"sapling/internal/auth"
 	"sapling/internal/models"
+	"sapling/internal/srs"
 	"sapling/internal/store"
 	"strings"
 	"testing"
 	"time"
 )
+
+type memoryReviewStatsStore struct {
+	byUser map[string]models.ReviewStats
+}
+
+func newMemoryReviewStatsStore() *memoryReviewStatsStore {
+	return &memoryReviewStatsStore{byUser: make(map[string]models.ReviewStats)}
+}
+
+func (m *memoryReviewStatsStore) GetReviewStats(_ context.Context, userID string, now time.Time) (models.ReviewStats, error) {
+	stats := m.byUser[userID]
+	stats.UserID = userID
+	store.NormalizeReviewStats(&stats, now)
+	return stats, nil
+}
+
+func (m *memoryReviewStatsStore) RecordReview(_ context.Context, userID string, wasNewCard bool, now time.Time) (models.ReviewStats, error) {
+	stats := m.byUser[userID]
+	store.ApplyReviewStatsUpdate(&stats, userID, wasNewCard, now)
+	m.byUser[userID] = stats
+	return stats, nil
+}
 
 type memoryVocabStore struct {
 	byUser map[string]map[string]models.VocabItem
@@ -108,6 +131,7 @@ func newVocabTestMux(t *testing.T) (*http.ServeMux, *auth.SessionManager, *memor
 		},
 	)
 	h := NewVocabHandler(vocabStore, videoStore, sessions)
+	h.Stats = newMemoryReviewStatsStore()
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/vocab", h.ListVocab)
@@ -116,6 +140,7 @@ func newVocabTestMux(t *testing.T) (*http.ServeMux, *auth.SessionManager, *memor
 	mux.HandleFunc("GET /api/vocab/export", h.ExportVocab)
 	mux.HandleFunc("POST /api/vocab/export", h.ExportVocabFromBody)
 	mux.HandleFunc("PATCH /api/vocab/{id}", h.UpdateVocab)
+	mux.HandleFunc("POST /api/vocab/{id}/review", h.ReviewVocab)
 	mux.HandleFunc("DELETE /api/vocab/{id}", h.DeleteVocab)
 	return mux, sessions, vocabStore
 }
@@ -144,6 +169,7 @@ func TestVocabEndpointsRequireAuth(t *testing.T) {
 		{http.MethodPost, "/api/vocab/deck"},
 		{http.MethodGet, "/api/vocab/export?format=csv"},
 		{http.MethodPatch, "/api/vocab/abc"},
+		{http.MethodPost, "/api/vocab/abc/review"},
 		{http.MethodDelete, "/api/vocab/abc"},
 	}
 
@@ -438,5 +464,138 @@ func TestVocabExportFormats(t *testing.T) {
 	}
 	if !bytes.HasPrefix(postRec.Body.Bytes(), []byte("PK")) {
 		t.Fatalf("expected ZIP signature PK in POST .apkg response")
+	}
+}
+
+func TestVocabReviewSM2FlowAndDueQueue(t *testing.T) {
+	mux, sessions, vocabStore := newVocabTestMux(t)
+	cookieA := authCookieForUser(t, sessions, "user-srs-a")
+	cookieB := authCookieForUser(t, sessions, "user-srs-b")
+
+	now := time.Now().UTC()
+	futureDue := now.Add(48 * time.Hour)
+	pastDue := now.Add(-1 * time.Hour)
+
+	seedItems := []models.VocabItem{
+		{
+			ID: "srs-new", UserID: "user-srs-a", VideoID: "ZjxhGCbznis",
+			Term: "gezellig", Translation: "cozy", Status: models.VocabStatusNew,
+			CardState: models.CardStateNew, InDeck: true, CreatedAt: now.Add(-3 * time.Hour), UpdatedAt: now,
+		},
+		{
+			ID: "srs-due-review", UserID: "user-srs-a", VideoID: "ZjxhGCbznis",
+			Term: "fiets", Translation: "bicycle", Status: models.VocabStatusKnown,
+			CardState: models.CardStateReview, IntervalDays: 4, EaseFactor: 2.5, DueAt: &pastDue,
+			InDeck: true, CreatedAt: now.Add(-2 * time.Hour), UpdatedAt: now,
+		},
+		{
+			ID: "srs-future", UserID: "user-srs-a", VideoID: "ZjxhGCbznis",
+			Term: "trein", Translation: "train", Status: models.VocabStatusKnown,
+			CardState: models.CardStateReview, IntervalDays: 10, EaseFactor: 2.5, DueAt: &futureDue,
+			InDeck: true, CreatedAt: now.Add(-1 * time.Hour), UpdatedAt: now,
+		},
+	}
+	for _, it := range seedItems {
+		if err := vocabStore.SaveVocab(context.Background(), it); err != nil {
+			t.Fatalf("seed vocab: %v", err)
+		}
+	}
+
+	// 1. GET /api/vocab?dueOnly=true returns only due items sorted + queueCounts + ratingPreviews
+	dueReq := httptest.NewRequest(http.MethodGet, "/api/vocab?dueOnly=true", nil)
+	dueReq.AddCookie(cookieA)
+	dueRec := httptest.NewRecorder()
+	mux.ServeHTTP(dueRec, dueReq)
+	if dueRec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", dueRec.Code, dueRec.Body.String())
+	}
+
+	var dueResp struct {
+		Items          []models.VocabItem           `json:"items"`
+		QueueCounts    srs.DueQueueCounts           `json:"queueCounts"`
+		RatingPreviews map[string]map[string]string `json:"ratingPreviews"`
+		ReviewStats    models.ReviewStats           `json:"reviewStats"`
+	}
+	if err := json.NewDecoder(dueRec.Body).Decode(&dueResp); err != nil {
+		t.Fatalf("decode due queue: %v", err)
+	}
+	if len(dueResp.Items) != 2 || dueResp.Items[0].ID != "srs-due-review" || dueResp.Items[1].ID != "srs-new" {
+		t.Fatalf("expected due review before new item, got %+v", dueResp.Items)
+	}
+	if dueResp.QueueCounts.New != 1 || dueResp.QueueCounts.Review != 1 || dueResp.QueueCounts.TotalDue != 2 {
+		t.Fatalf("unexpected queueCounts: %+v", dueResp.QueueCounts)
+	}
+	if dueResp.RatingPreviews["srs-new"]["easy"] != "4d" {
+		t.Fatalf("expected easy preview '4d' for new card, got %+v", dueResp.RatingPreviews["srs-new"])
+	}
+
+	// 2. Invalid rating -> 400; another user -> 404
+	badReq := httptest.NewRequest(http.MethodPost, "/api/vocab/srs-new/review", strings.NewReader(`{"rating":"skip"}`))
+	badReq.AddCookie(cookieA)
+	badRec := httptest.NewRecorder()
+	mux.ServeHTTP(badRec, badReq)
+	if badRec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 on invalid rating, got %d", badRec.Code)
+	}
+
+	otherReq := httptest.NewRequest(http.MethodPost, "/api/vocab/srs-new/review", strings.NewReader(`{"rating":"good"}`))
+	otherReq.AddCookie(cookieB)
+	otherRec := httptest.NewRecorder()
+	mux.ServeHTTP(otherRec, otherReq)
+	if otherRec.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 reviewing another user's card, got %d", otherRec.Code)
+	}
+
+	// 3. Review srs-new with 'good' -> learning step 1 (10m) + reviewStats updated
+	revReq1 := httptest.NewRequest(http.MethodPost, "/api/vocab/srs-new/review", strings.NewReader(`{"rating":"good"}`))
+	revReq1.AddCookie(cookieA)
+	revRec1 := httptest.NewRecorder()
+	mux.ServeHTTP(revRec1, revReq1)
+	if revRec1.Code != http.StatusOK {
+		t.Fatalf("expected 200 reviewing card, got %d: %s", revRec1.Code, revRec1.Body.String())
+	}
+
+	var revResp struct {
+		Item          models.VocabItem  `json:"item"`
+		Rating        string            `json:"rating"`
+		IntervalLabel string            `json:"intervalLabel"`
+		NextPreviews  map[string]string `json:"nextPreviews"`
+		ReviewStats   models.ReviewStats `json:"reviewStats"`
+	}
+	if err := json.NewDecoder(revRec1.Body).Decode(&revResp); err != nil {
+		t.Fatalf("decode review response: %v", err)
+	}
+	if revResp.Item.CardState != models.CardStateLearning || revResp.IntervalLabel != "10m" {
+		t.Fatalf("unexpected first review outcome: %+v", revResp)
+	}
+	if revResp.ReviewStats.TotalReviews != 1 || revResp.ReviewStats.TodayReviews != 1 || revResp.ReviewStats.TodayNew != 1 || revResp.ReviewStats.CurrentStreak != 1 {
+		t.Fatalf("unexpected review stats: %+v", revResp.ReviewStats)
+	}
+
+	// 4. Review srs-new with 'good' again -> graduates to review (1d) and leaves dueOnly queue
+	revReq2 := httptest.NewRequest(http.MethodPost, "/api/vocab/srs-new/review", strings.NewReader(`{"rating":"good"}`))
+	revReq2.AddCookie(cookieA)
+	revRec2 := httptest.NewRecorder()
+	mux.ServeHTTP(revRec2, revReq2)
+	if revRec2.Code != http.StatusOK {
+		t.Fatalf("expected 200 graduating card, got %d", revRec2.Code)
+	}
+	if err := json.NewDecoder(revRec2.Body).Decode(&revResp); err != nil {
+		t.Fatalf("decode graduate response: %v", err)
+	}
+	if revResp.Item.CardState != models.CardStateReview || revResp.IntervalLabel != "1d" || revResp.ReviewStats.TotalReviews != 2 || revResp.ReviewStats.TodayNew != 1 {
+		t.Fatalf("unexpected graduated review outcome: %+v", revResp)
+	}
+
+	dueAfterReq := httptest.NewRequest(http.MethodGet, "/api/vocab?dueOnly=true", nil)
+	dueAfterReq.AddCookie(cookieA)
+	dueAfterRec := httptest.NewRecorder()
+	mux.ServeHTTP(dueAfterRec, dueAfterReq)
+	var afterResp struct {
+		Items []models.VocabItem `json:"items"`
+	}
+	_ = json.NewDecoder(dueAfterRec.Body).Decode(&afterResp)
+	if len(afterResp.Items) != 1 || afterResp.Items[0].ID != "srs-due-review" {
+		t.Fatalf("expected graduated card no longer due now, got %+v", afterResp.Items)
 	}
 }

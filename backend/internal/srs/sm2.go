@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"sapling/internal/models"
+	"sort"
 	"strings"
 	"time"
 )
@@ -73,6 +74,65 @@ func IsDue(item models.VocabItem, now time.Time) bool {
 		return true
 	}
 	return !item.DueAt.After(now.UTC())
+}
+
+// DueQueueCounts summarizes how many cards are due across Anki's New, Learning, and Review queues.
+type DueQueueCounts struct {
+	New      int `json:"new"`
+	Learning int `json:"learning"`
+	Review   int `json:"review"`
+	TotalDue int `json:"totalDue"`
+}
+
+// CountDueQueue counts due cards across New, Learning (learning/relearning), and Review buckets at now.
+func CountDueQueue(items []models.VocabItem, now time.Time) DueQueueCounts {
+	var counts DueQueueCounts
+	for _, item := range items {
+		if !IsDue(item, now) {
+			continue
+		}
+		switch item.CardState {
+		case "", models.CardStateNew:
+			counts.New++
+		case models.CardStateLearning, models.CardStateRelearning:
+			counts.Learning++
+		case models.CardStateReview:
+			counts.Review++
+		}
+	}
+	counts.TotalDue = counts.New + counts.Learning + counts.Review
+	return counts
+}
+
+// SortDueQueue orders due items in Anki priority: learning/relearning -> overdue review -> new cards.
+func SortDueQueue(items []models.VocabItem) {
+	priority := func(state string) int {
+		switch state {
+		case models.CardStateLearning, models.CardStateRelearning:
+			return 0
+		case models.CardStateReview:
+			return 1
+		default:
+			return 2
+		}
+	}
+
+	sort.Slice(items, func(i, j int) bool {
+		pi, pj := priority(items[i].CardState), priority(items[j].CardState)
+		if pi != pj {
+			return pi < pj
+		}
+		if pi < 2 {
+			di, dj := items[i].DueAt, items[j].DueAt
+			if di != nil && dj != nil && !di.Equal(*dj) {
+				return di.Before(*dj)
+			}
+		}
+		if !items[i].CreatedAt.Equal(items[j].CreatedAt) {
+			return items[i].CreatedAt.Before(items[j].CreatedAt)
+		}
+		return items[i].ID < items[j].ID
+	})
 }
 
 // PreviewAllRatings computes the resulting schedule for all four SM-2 ratings without mutating item.

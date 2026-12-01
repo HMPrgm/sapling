@@ -43,6 +43,7 @@ func setupRoutes(
 	mux.HandleFunc("GET /api/vocab/export", vocabHandler.ExportVocab)
 	mux.HandleFunc("POST /api/vocab/export", vocabHandler.ExportVocabFromBody)
 	mux.HandleFunc("PATCH /api/vocab/{id}", vocabHandler.UpdateVocab)
+	mux.HandleFunc("POST /api/vocab/{id}/review", vocabHandler.ReviewVocab)
 	mux.HandleFunc("DELETE /api/vocab/{id}", vocabHandler.DeleteVocab)
 
 	mux.HandleFunc("POST /api/auth/logout", authHandler.Logout)
@@ -89,6 +90,7 @@ func main() {
 
 	userStore := store.NewFirestoreUserStore(fsClient)
 	vocabStore := store.NewFirestoreVocabStore(fsClient)
+	reviewStatsStore := store.NewFirestoreReviewStatsStore(fsClient)
 	sessionManager := auth.NewSessionManager(os.Getenv("SESSION_SECRET"))
 	googleOAuth := handlers.NewGoogleOAuthClient(
 		os.Getenv("GOOGLE_CLIENT_ID"),
@@ -102,6 +104,7 @@ func main() {
 		os.Getenv("GOOGLE_REDIRECT_URL"),
 	)
 	vocabHandler := handlers.NewVocabHandler(vocabStore, videoStore, sessionManager)
+	vocabHandler.Stats = reviewStatsStore
 	lookupHandler := handlers.NewLookupHandler()
 
 	seedCtx, cancel := context.WithTimeout(ctx, 15*time.Second)

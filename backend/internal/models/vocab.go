@@ -69,3 +69,15 @@ type VocabItem struct {
 	CreatedAt          time.Time  `json:"createdAt" firestore:"createdAt"`
 	UpdatedAt          time.Time  `json:"updatedAt" firestore:"updatedAt"`
 }
+
+// ReviewStats tracks daily due review volume and study streaks for a user.
+type ReviewStats struct {
+	UserID         string    `json:"userId,omitempty" firestore:"userId,omitempty"`
+	TotalReviews   int       `json:"totalReviews" firestore:"totalReviews"`
+	TodayReviews   int       `json:"todayReviews" firestore:"todayReviews"`
+	TodayNew       int       `json:"todayNew" firestore:"todayNew"`
+	CurrentStreak  int       `json:"currentStreak" firestore:"currentStreak"`
+	LongestStreak  int       `json:"longestStreak" firestore:"longestStreak"`
+	LastReviewDate string    `json:"lastReviewDate,omitempty" firestore:"lastReviewDate,omitempty"`
+	UpdatedAt      time.Time `json:"updatedAt,omitempty" firestore:"updatedAt,omitempty"`
+}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"sapling/internal/models"
+	"sapling/internal/srs"
 	"sort"
 	"strings"
 	"time"
@@ -29,6 +30,8 @@ type VocabFilter struct {
 	InDeck  *bool
 	Dialect string
 	Status  string
+	DueOnly bool
+	Now     time.Time
 }
 
 // VocabStore defines persistence operations for user vocabulary notes and study deck items.
@@ -140,6 +143,15 @@ func MatchesVocabFilter(item models.VocabItem, filter VocabFilter) bool {
 	}
 	if wantStatus := strings.ToLower(strings.TrimSpace(filter.Status)); wantStatus != "" && strings.ToLower(item.Status) != wantStatus {
 		return false
+	}
+	if filter.DueOnly {
+		now := filter.Now
+		if now.IsZero() {
+			now = time.Now().UTC()
+		}
+		if !srs.IsDue(item, now) {
+			return false
+		}
 	}
 	return true
 }
