@@ -231,21 +231,18 @@ function hasWordBoundaries(text: string, start: number, end: number): boolean {
   return true;
 }
 
-export function buildAnkiClozeText(
-  term: string,
-  context?: string,
-  translation?: string
-): string {
+export interface ClozeSentenceParts {
+  before: string;
+  match: string;
+  after: string;
+  matchedInSentence: boolean;
+}
+
+/** Splits a sentence around the best whole-word (or fallback substring) match of `term` for cloze masking. */
+export function splitClozeSentence(term: string, context?: string): ClozeSentenceParts | null {
   const trimmedTerm = term.trim();
   const trimmedCtx = (context || '').trim();
-  const trimmedTranslation = (translation || '').trim();
-
-  if (!trimmedTerm) return trimmedCtx;
-  if (!trimmedCtx) {
-    return trimmedTranslation
-      ? `{{c1::${trimmedTerm}}} (${trimmedTranslation})`
-      : `{{c1::${trimmedTerm}}}`;
-  }
+  if (!trimmedTerm || !trimmedCtx) return null;
 
   const escaped = trimmedTerm.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const matches = Array.from(trimmedCtx.matchAll(new RegExp(escaped, 'gi')));
@@ -258,10 +255,40 @@ export function buildAnkiClozeText(
   if (chosen && chosen.index !== undefined) {
     const start = chosen.index;
     const end = start + chosen[0].length;
-    return `${trimmedCtx.slice(0, start)}{{c1::${trimmedCtx.slice(start, end)}}}${trimmedCtx.slice(end)}`;
+    return {
+      before: trimmedCtx.slice(0, start),
+      match: trimmedCtx.slice(start, end),
+      after: trimmedCtx.slice(end),
+      matchedInSentence: true,
+    };
   }
 
-  return `${trimmedCtx} ({{c1::${trimmedTerm}}})`;
+  return {
+    before: `${trimmedCtx} (`,
+    match: trimmedTerm,
+    after: ')',
+    matchedInSentence: false,
+  };
+}
+
+export function buildAnkiClozeText(
+  term: string,
+  context?: string,
+  translation?: string
+): string {
+  const trimmedTerm = term.trim();
+  const trimmedCtx = (context || '').trim();
+  const trimmedTranslation = (translation || '').trim();
+
+  if (!trimmedTerm) return trimmedCtx;
+  const parts = splitClozeSentence(trimmedTerm, trimmedCtx);
+  if (!parts) {
+    return trimmedTranslation
+      ? `{{c1::${trimmedTerm}}} (${trimmedTranslation})`
+      : `{{c1::${trimmedTerm}}}`;
+  }
+
+  return `${parts.before}{{c1::${parts.match}}}${parts.after}`;
 }
 
 function buildAnkiSourceMetadata(item: VocabItem, selected: Set<ExportField>): string {

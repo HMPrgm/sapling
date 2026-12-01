@@ -12,6 +12,7 @@ import {
   countQueueBuckets,
   formatTimestamp,
 } from '../../lib/vocab';
+import { splitClozeSentence } from '../../lib/vocabExport';
 
 export type StudyMode = 'due' | 'practice';
 
@@ -120,6 +121,11 @@ export default function FlashcardSession({
   }, [currentCard]);
 
   const currentPreviews = currentCard ? previewsById[currentCard.id] : undefined;
+
+  const clozeParts = useMemo(
+    () => (currentCard ? splitClozeSentence(currentCard.term, currentCard.context) : null),
+    [currentCard]
+  );
 
   const handleRate = useCallback(
     async (rating: ReviewRating) => {
@@ -388,70 +394,114 @@ export default function FlashcardSession({
           </div>
 
           <div className="my-auto py-8 text-center space-y-5">
-            <h2 className="text-3xl sm:text-4xl font-bold text-gray-900 dark:text-white break-words">
-              {currentCard.term}
-            </h2>
+            {clozeParts ? (
+              <>
+                <h2 className="text-2xl sm:text-3xl font-semibold leading-relaxed text-gray-900 dark:text-white max-w-xl mx-auto break-words">
+                  {clozeParts.before}
+                  {!isFlipped ? (
+                    <span className="inline-block px-2 py-0.5 mx-0.5 rounded-md bg-blue-100 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 font-bold tracking-wide border border-blue-200 dark:border-blue-800">
+                      [...]
+                    </span>
+                  ) : (
+                    <mark className="px-1.5 py-0.5 rounded-md bg-green-100 dark:bg-green-950/70 text-green-800 dark:text-green-300 font-bold">
+                      {clozeParts.match}
+                    </mark>
+                  )}
+                  {clozeParts.after}
+                </h2>
 
-            {!isFlipped ? (
-              <div className="space-y-3">
-                {currentCard.context && (
-                  <div>
-                    {showSentenceHint ? (
-                      <p className="text-sm text-gray-600 dark:text-gray-400 italic max-w-md mx-auto">
-                        &ldquo;{currentCard.context}&rdquo;
+                {currentCard.contextTranslation && (
+                  <p className="text-sm sm:text-base text-gray-600 dark:text-gray-300 max-w-lg mx-auto">
+                    {currentCard.contextTranslation}
+                  </p>
+                )}
+
+                {isFlipped && (
+                  <div className="space-y-4">
+                    <hr className="border-gray-200 dark:border-zinc-800 max-w-md mx-auto" />
+
+                    <div className="space-y-1">
+                      <p className="text-xl font-semibold text-green-700 dark:text-green-400">
+                        {currentCard.term}
+                        {currentCard.translation && (
+                          <>
+                            <span className="text-gray-400 dark:text-zinc-500 font-normal">
+                              {' — '}
+                            </span>
+                            <span>{currentCard.translation}</span>
+                          </>
+                        )}
                       </p>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setShowSentenceHint(true);
-                        }}
-                        className="text-xs text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
-                      >
-                        Show sentence hint
-                      </button>
-                    )}
+                      {!currentCard.translation && (
+                        <p className="text-xs italic text-gray-400">No word translation saved</p>
+                      )}
+                    </div>
                   </div>
                 )}
-              </div>
+              </>
             ) : (
-              <div className="space-y-4">
-                <hr className="border-gray-200 dark:border-zinc-800 max-w-md mx-auto" />
+              <>
+                <h2 className="text-3xl sm:text-4xl font-bold text-gray-900 dark:text-white break-words">
+                  {currentCard.term}
+                </h2>
 
-                <p className="text-xl font-semibold text-green-700 dark:text-green-400">
-                  {currentCard.translation || (
-                    <span className="text-sm font-normal italic text-gray-400">
-                      No word translation saved
-                    </span>
-                  )}
-                </p>
+                {!isFlipped ? (
+                  <div className="space-y-3">
+                    {currentCard.context && (
+                      <div>
+                        {showSentenceHint ? (
+                          <p className="text-sm text-gray-600 dark:text-gray-400 italic max-w-md mx-auto">
+                            &ldquo;{currentCard.context}&rdquo;
+                          </p>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setShowSentenceHint(true);
+                            }}
+                            className="text-xs text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                          >
+                            Show sentence hint
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div className="space-y-4">
+                    <hr className="border-gray-200 dark:border-zinc-800 max-w-md mx-auto" />
 
-                {currentCard.context && (
-                  <div className="space-y-1 max-w-lg mx-auto">
-                    <p className="text-sm text-gray-700 dark:text-gray-300 italic">
-                      &ldquo;{currentCard.context}&rdquo;
+                    <p className="text-xl font-semibold text-green-700 dark:text-green-400">
+                      {currentCard.translation || (
+                        <span className="text-sm font-normal italic text-gray-400">
+                          No word translation saved
+                        </span>
+                      )}
                     </p>
+
                     {currentCard.contextTranslation && (
-                      <p className="text-xs text-gray-500 dark:text-gray-400">
+                      <p className="text-xs text-gray-500 dark:text-gray-400 max-w-lg mx-auto">
                         {currentCard.contextTranslation}
                       </p>
                     )}
                   </div>
                 )}
+              </>
+            )}
 
-                <div className="pt-1 text-xs text-gray-500 dark:text-gray-400">
-                  <Link
-                    href={`/videos/${currentCard.videoId}`}
-                    className="hover:text-green-600 dark:hover:text-green-400 hover:underline"
-                  >
-                    {currentCard.videoTitle || currentCard.videoId}
-                  </Link>
-                  {' • '}
-                  <span className="font-mono tabular-nums">
-                    @ {formatTimestamp(currentCard.timestampSec)}
-                  </span>
-                </div>
+            {isFlipped && (
+              <div className="pt-1 text-xs text-gray-500 dark:text-gray-400">
+                <Link
+                  href={`/videos/${currentCard.videoId}`}
+                  className="hover:text-green-600 dark:hover:text-green-400 hover:underline"
+                >
+                  {currentCard.videoTitle || currentCard.videoId}
+                </Link>
+                {' • '}
+                <span className="font-mono tabular-nums">
+                  @ {formatTimestamp(currentCard.timestampSec)}
+                </span>
               </div>
             )}
           </div>
