@@ -2,6 +2,7 @@ import { Video } from './videos';
 
 export type VocabStatus = 'new' | 'learning' | 'known';
 export type CardState = 'new' | 'learning' | 'review' | 'relearning';
+export type CardMode = 'cloze' | 'basic';
 export type ReviewRating = 'again' | 'hard' | 'good' | 'easy';
 
 export type RatingPreviewMap = Record<ReviewRating, string>;
@@ -75,6 +76,42 @@ export function formatTimestamp(seconds: number): string {
     return `${hours}:${String(minutes).padStart(2, '0')}:${paddedSecs}`;
   }
   return `${minutes}:${paddedSecs}`;
+}
+
+const CARD_MODE_STORAGE_KEY = 'sapling_default_card_mode';
+const CARD_MODE_CHANGE_EVENT = 'sapling:card-mode-change';
+
+/** Reads the user's preferred study card mode (Cloze by default), safe for SSR. */
+export function getSavedCardModePreference(): CardMode {
+  if (typeof window === 'undefined') return 'cloze';
+  try {
+    return window.localStorage.getItem(CARD_MODE_STORAGE_KEY) === 'basic' ? 'basic' : 'cloze';
+  } catch {
+    return 'cloze';
+  }
+}
+
+/** Subscribes to local card mode preference changes (cross-tab and in-tab). */
+export function subscribeCardModePreference(onChange: () => void): () => void {
+  if (typeof window === 'undefined') return () => {};
+  const handler = () => onChange();
+  window.addEventListener('storage', handler);
+  window.addEventListener(CARD_MODE_CHANGE_EVENT, handler);
+  return () => {
+    window.removeEventListener('storage', handler);
+    window.removeEventListener(CARD_MODE_CHANGE_EVENT, handler);
+  };
+}
+
+/** Persists the preferred study card mode locally until backend UserSettings syncs it. */
+export function saveCardModePreference(mode: CardMode): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(CARD_MODE_STORAGE_KEY, mode);
+    window.dispatchEvent(new Event(CARD_MODE_CHANGE_EVENT));
+  } catch {
+    // Ignore storage quota / private mode failures.
+  }
 }
 
 function guestStorageKey(videoId: string): string {

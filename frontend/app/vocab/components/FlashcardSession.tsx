@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import VideoBadges from '../../components/VideoBadges';
 import {
+  CardMode,
   RatingPreviewMap,
   ReviewRating,
   ReviewStats,
@@ -16,11 +17,54 @@ import { splitClozeSentence } from '../../lib/vocabExport';
 
 export type StudyMode = 'due' | 'practice';
 
+const CARD_MODE_OPTIONS: { value: CardMode; label: string }[] = [
+  { value: 'cloze', label: 'Cloze' },
+  { value: 'basic', label: 'Basic' },
+];
+
+/** Segmented toggle for switching study cards between Cloze deletion and Basic mode. */
+export function CardModeToggle({
+  mode,
+  onChange,
+}: {
+  mode: CardMode;
+  onChange: (nextMode: CardMode) => void;
+}) {
+  return (
+    <div
+      role="group"
+      aria-label="Card display mode"
+      className="inline-flex items-center rounded-full border border-gray-200 dark:border-zinc-700 bg-gray-100/80 dark:bg-zinc-800/80 p-0.5 text-[11px] font-medium"
+    >
+      {CARD_MODE_OPTIONS.map((opt) => {
+        const active = mode === opt.value;
+        return (
+          <button
+            key={opt.value}
+            type="button"
+            aria-pressed={active}
+            onClick={() => onChange(opt.value)}
+            className={`px-2.5 py-0.5 rounded-full transition-colors cursor-pointer ${
+              active
+                ? 'bg-white dark:bg-zinc-900 text-gray-900 dark:text-white shadow-xs font-semibold'
+                : 'text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white'
+            }`}
+          >
+            {opt.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 interface FlashcardSessionProps {
   initialCards: VocabItem[];
   mode: StudyMode;
+  initialCardMode?: CardMode;
   initialPreviews?: Record<string, RatingPreviewMap>;
   initialStats?: ReviewStats;
+  onCardModeChange?: (mode: CardMode) => void;
   onReviewCard: (item: VocabItem, rating: ReviewRating) => Promise<ReviewVocabResponse>;
   onExit: () => void;
 }
@@ -84,13 +128,16 @@ function shuffleCards(cards: VocabItem[]): VocabItem[] {
 export default function FlashcardSession({
   initialCards,
   mode,
+  initialCardMode = 'cloze',
   initialPreviews = {},
   initialStats,
+  onCardModeChange,
   onReviewCard,
   onExit,
 }: FlashcardSessionProps) {
   const [queue, setQueue] = useState<VocabItem[]>(initialCards);
   const [practiceIndex, setPracticeIndex] = useState(0);
+  const [cardMode, setCardMode] = useState<CardMode>(initialCardMode);
   const [previewsById, setPreviewsById] = useState<Record<string, RatingPreviewMap>>(initialPreviews);
   const [stats, setStats] = useState<ReviewStats | undefined>(initialStats);
   const [isFlipped, setIsFlipped] = useState(false);
@@ -126,6 +173,17 @@ export default function FlashcardSession({
     () => (currentCard ? splitClozeSentence(currentCard.term, currentCard.context) : null),
     [currentCard]
   );
+
+  const hasContextSentence = Boolean(currentCard?.context?.trim()) && clozeParts !== null;
+  const isAutoBasicFallback = cardMode === 'cloze' && !hasContextSentence;
+  const effectiveCardMode: CardMode =
+    cardMode === 'cloze' && hasContextSentence ? 'cloze' : 'basic';
+
+  const handleCardModeChange = (nextMode: CardMode) => {
+    setCardMode(nextMode);
+    setShowSentenceHint(false);
+    onCardModeChange?.(nextMode);
+  };
 
   const handleRate = useCallback(
     async (rating: ReviewRating) => {
@@ -337,12 +395,13 @@ export default function FlashcardSession({
           </span>
         )}
 
-        <div className="flex items-center gap-2.5 text-xs text-gray-500 dark:text-gray-400">
+        <div className="flex flex-wrap items-center justify-end gap-2 text-xs text-gray-500 dark:text-gray-400">
           {stats && (
             <span className="hidden sm:inline tabular-nums">
               {stats.todayReviews} today{stats.currentStreak > 0 ? ` • ${stats.currentStreak}d` : ''}
             </span>
           )}
+          <CardModeToggle mode={cardMode} onChange={handleCardModeChange} />
           <button
             type="button"
             onClick={handleShuffle}
@@ -382,8 +441,18 @@ export default function FlashcardSession({
               : ''
           }`}
         >
-          <div className="flex items-center justify-between gap-2">
-            <VideoBadges level={currentCard.level} dialect={currentCard.dialect} size="sm" />
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <VideoBadges level={currentCard.level} dialect={currentCard.dialect} size="sm" />
+              {isAutoBasicFallback && (
+                <span
+                  title="No saved sentence yet — automatically shown as a Basic card"
+                  className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-100/80 dark:bg-amber-900/30 text-amber-800 dark:text-amber-300"
+                >
+                  No sentence • Basic fallback
+                </span>
+              )}
+            </div>
             <span className="text-[11px] font-medium text-gray-400 dark:text-gray-500 tabular-nums">
               {currentCard.cardState === 'review' && (currentCard.intervalDays ?? 0) > 0
                 ? `${Math.round(currentCard.intervalDays ?? 1)}d ivl • ease ${(
@@ -394,7 +463,7 @@ export default function FlashcardSession({
           </div>
 
           <div className="my-auto py-8 text-center space-y-5">
-            {clozeParts ? (
+            {effectiveCardMode === 'cloze' && clozeParts ? (
               <>
                 <h2 className="text-2xl sm:text-3xl font-semibold leading-relaxed text-gray-900 dark:text-white max-w-xl mx-auto break-words">
                   {clozeParts.before}
@@ -480,10 +549,19 @@ export default function FlashcardSession({
                       )}
                     </p>
 
-                    {currentCard.contextTranslation && (
-                      <p className="text-xs text-gray-500 dark:text-gray-400 max-w-lg mx-auto">
-                        {currentCard.contextTranslation}
-                      </p>
+                    {(currentCard.context || currentCard.contextTranslation) && (
+                      <div className="space-y-1 max-w-lg mx-auto">
+                        {currentCard.context && (
+                          <p className="text-sm text-gray-700 dark:text-gray-300 italic">
+                            &ldquo;{currentCard.context}&rdquo;
+                          </p>
+                        )}
+                        {currentCard.contextTranslation && (
+                          <p className="text-xs text-gray-500 dark:text-gray-400">
+                            {currentCard.contextTranslation}
+                          </p>
+                        )}
+                      </div>
                     )}
                   </div>
                 )}

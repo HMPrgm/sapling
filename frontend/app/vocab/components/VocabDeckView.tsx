@@ -1,12 +1,13 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import Link from 'next/link';
 import { useAuth } from '../../components/AuthProvider';
 import VideoBadges from '../../components/VideoBadges';
 import VocabExportMenu from '../../components/VocabExportMenu';
-import FlashcardSession, { StudyMode } from './FlashcardSession';
+import FlashcardSession, { CardModeToggle, StudyMode } from './FlashcardSession';
 import {
+  CardMode,
   DueQueueCounts,
   RatingPreviewMap,
   ReviewRating,
@@ -18,9 +19,12 @@ import {
   fetchVocabLibrary,
   formatDueBadge,
   formatTimestamp,
+  getSavedCardModePreference,
   isVocabItemDue,
   reviewVocabCard,
+  saveCardModePreference,
   sortDueVocabItems,
+  subscribeCardModePreference,
   updateVocabNote,
 } from '../../lib/vocab';
 
@@ -68,12 +72,21 @@ export default function VocabDeckView() {
   const [isSavingEdit, setIsSavingEdit] = useState(false);
 
   // Flashcard session snapshot + SM-2 queue state
+  const preferredCardMode = useSyncExternalStore(
+    subscribeCardModePreference,
+    getSavedCardModePreference,
+    (): CardMode => 'cloze'
+  );
   const [studySession, setStudySession] = useState<{
     cards: VocabItem[];
     mode: StudyMode;
   } | null>(null);
   const [previewsById, setPreviewsById] = useState<Record<string, RatingPreviewMap>>({});
   const [reviewStats, setReviewStats] = useState<ReviewStats | undefined>(undefined);
+
+  const handleCardModeChange = (nextMode: CardMode) => {
+    saveCardModePreference(nextMode);
+  };
 
   useEffect(() => {
     if (authLoading || !user) return;
@@ -292,8 +305,10 @@ export default function VocabDeckView() {
       <FlashcardSession
         initialCards={studySession.cards}
         mode={studySession.mode}
+        initialCardMode={preferredCardMode}
         initialPreviews={previewsById}
         initialStats={reviewStats}
+        onCardModeChange={handleCardModeChange}
         onReviewCard={handleReviewCard}
         onExit={() => {
           setStudySession(null);
@@ -343,6 +358,7 @@ export default function VocabDeckView() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2 self-start sm:self-center">
+          <CardModeToggle mode={preferredCardMode} onChange={handleCardModeChange} />
           <button
             type="button"
             disabled={dueFilteredItems.length === 0}
