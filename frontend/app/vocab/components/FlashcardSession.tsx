@@ -1,15 +1,74 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import VideoBadges from '../../components/VideoBadges';
-import { VocabItem, VocabStatus, formatTimestamp } from '../../lib/vocab';
+import {
+  RatingPreviewMap,
+  ReviewRating,
+  ReviewStats,
+  ReviewVocabResponse,
+  VocabItem,
+  countQueueBuckets,
+  formatTimestamp,
+} from '../../lib/vocab';
+
+export type StudyMode = 'due' | 'practice';
 
 interface FlashcardSessionProps {
   initialCards: VocabItem[];
-  onMarkStatus: (item: VocabItem, status: VocabStatus) => Promise<void>;
+  mode: StudyMode;
+  initialPreviews?: Record<string, RatingPreviewMap>;
+  initialStats?: ReviewStats;
+  onReviewCard: (item: VocabItem, rating: ReviewRating) => Promise<ReviewVocabResponse>;
   onExit: () => void;
 }
+
+const RATING_BUTTONS: {
+  rating: ReviewRating;
+  label: string;
+  hotkey: string;
+  fallbackInterval: string;
+  containerClass: string;
+  intervalClass: string;
+}[] = [
+  {
+    rating: 'again',
+    label: 'Again',
+    hotkey: '1',
+    fallbackInterval: '1m',
+    containerClass:
+      'border-red-200 dark:border-red-900/60 bg-red-50/70 dark:bg-red-950/30 hover:bg-red-100/90 dark:hover:bg-red-950/60 text-red-700 dark:text-red-300',
+    intervalClass: 'text-red-600 dark:text-red-400',
+  },
+  {
+    rating: 'hard',
+    label: 'Hard',
+    hotkey: '2',
+    fallbackInterval: '6m',
+    containerClass:
+      'border-amber-200 dark:border-amber-900/60 bg-amber-50/70 dark:bg-amber-950/30 hover:bg-amber-100/90 dark:hover:bg-amber-950/60 text-amber-800 dark:text-amber-300',
+    intervalClass: 'text-amber-700 dark:text-amber-400',
+  },
+  {
+    rating: 'good',
+    label: 'Good',
+    hotkey: '3',
+    fallbackInterval: '10m',
+    containerClass:
+      'border-green-200 dark:border-green-900/60 bg-green-50/70 dark:bg-green-950/30 hover:bg-green-100/90 dark:hover:bg-green-950/60 text-green-700 dark:text-green-300',
+    intervalClass: 'text-green-700 dark:text-green-400',
+  },
+  {
+    rating: 'easy',
+    label: 'Easy',
+    hotkey: '4',
+    fallbackInterval: '4d',
+    containerClass:
+      'border-blue-200 dark:border-blue-900/60 bg-blue-50/70 dark:bg-blue-950/30 hover:bg-blue-100/90 dark:hover:bg-blue-950/60 text-blue-700 dark:text-blue-300',
+    intervalClass: 'text-blue-600 dark:text-blue-400',
+  },
+];
 
 function shuffleCards(cards: VocabItem[]): VocabItem[] {
   const copy = [...cards];
@@ -20,70 +79,112 @@ function shuffleCards(cards: VocabItem[]): VocabItem[] {
   return copy;
 }
 
-/** Interactive active-recall flashcard review session for Study Deck / vocab items. */
+/** Anki-style SM-2 spaced repetition review canvas for Sapling Study Deck cards. */
 export default function FlashcardSession({
   initialCards,
-  onMarkStatus,
+  mode,
+  initialPreviews = {},
+  initialStats,
+  onReviewCard,
   onExit,
 }: FlashcardSessionProps) {
-  const [deck, setDeck] = useState<VocabItem[]>(initialCards);
-  const [currentIndex, setCurrentIndex] = useState(0);
+  const [queue, setQueue] = useState<VocabItem[]>(initialCards);
+  const [practiceIndex, setPracticeIndex] = useState(0);
+  const [previewsById, setPreviewsById] = useState<Record<string, RatingPreviewMap>>(initialPreviews);
+  const [stats, setStats] = useState<ReviewStats | undefined>(initialStats);
   const [isFlipped, setIsFlipped] = useState(false);
-  const [showHint, setShowHint] = useState(false);
-  const [isUpdating, setIsUpdating] = useState(false);
-  const [sessionResults, setSessionResults] = useState<Record<string, VocabStatus>>({});
-  const [isComplete, setIsComplete] = useState(false);
+  const [showSentenceHint, setShowSentenceHint] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [error, setError] = useState('');
+  const [reviewedCount, setReviewedCount] = useState(0);
+  const [ratingCounts, setRatingCounts] = useState<Record<ReviewRating, number>>({
+    again: 0,
+    hard: 0,
+    good: 0,
+    easy: 0,
+  });
+  const [isComplete, setIsComplete] = useState(initialCards.length === 0);
 
-  const currentCard = deck[currentIndex];
-  const progressPercent = deck.length > 0 ? Math.round(((currentIndex + (isComplete ? 1 : 0)) / deck.length) * 100) : 0;
+  const currentCard = mode === 'due' ? queue[0] : queue[practiceIndex];
 
-  const advanceOrFinish = useCallback(() => {
-    setIsFlipped(false);
-    setShowHint(false);
-    if (currentIndex + 1 >= deck.length) {
-      setIsComplete(true);
-    } else {
-      setCurrentIndex((prev) => prev + 1);
-    }
-  }, [currentIndex, deck.length]);
+  const queueCounts = useMemo(() => {
+    const slice = mode === 'due' ? queue : queue.slice(practiceIndex);
+    return countQueueBuckets(slice);
+  }, [mode, practiceIndex, queue]);
+
+  const activeBucket = useMemo(() => {
+    const state = currentCard?.cardState || 'new';
+    if (state === 'learning' || state === 'relearning') return 'learning';
+    if (state === 'review') return 'review';
+    return 'new';
+  }, [currentCard]);
+
+  const currentPreviews = currentCard ? previewsById[currentCard.id] : undefined;
 
   const handleRate = useCallback(
-    async (status: 'learning' | 'known') => {
-      if (!currentCard || isUpdating) return;
-      setIsUpdating(true);
+    async (rating: ReviewRating) => {
+      if (!currentCard || isSubmitting) return;
+      setError('');
+      setIsSubmitting(true);
       try {
-        await onMarkStatus(currentCard, status);
-        setDeck((prev) =>
-          prev.map((item) => (item.id === currentCard.id ? { ...item, status } : item))
-        );
-        setSessionResults((prev) => ({ ...prev, [currentCard.id]: status }));
-        advanceOrFinish();
+        const res = await onReviewCard(currentCard, rating);
+        const updatedCard = res.item;
+
+        if (res.nextPreviews) {
+          setPreviewsById((prev) => ({ ...prev, [updatedCard.id]: res.nextPreviews! }));
+        }
+        if (res.reviewStats) {
+          setStats(res.reviewStats);
+        }
+
+        setReviewedCount((prev) => prev + 1);
+        setRatingCounts((prev) => ({ ...prev, [rating]: prev[rating] + 1 }));
+        setIsFlipped(false);
+        setShowSentenceHint(false);
+
+        if (mode === 'due') {
+          setQueue((prev) => {
+            const rest = prev.slice(1);
+            const stillLearning =
+              updatedCard.cardState === 'learning' || updatedCard.cardState === 'relearning';
+
+            if (stillLearning) {
+              const next = [...rest];
+              const insertAt =
+                rating === 'again' ? Math.min(next.length, 3) : next.length;
+              next.splice(insertAt, 0, updatedCard);
+              return next;
+            }
+
+            if (rest.length === 0) {
+              setIsComplete(true);
+            }
+            return rest;
+          });
+        } else {
+          setQueue((prev) =>
+            prev.map((card, idx) => (idx === practiceIndex ? updatedCard : card))
+          );
+          if (practiceIndex + 1 >= queue.length) {
+            setIsComplete(true);
+          } else {
+            setPracticeIndex((prev) => prev + 1);
+          }
+        }
+      } catch {
+        setError('Could not save review rating. Please try again.');
       } finally {
-        setIsUpdating(false);
+        setIsSubmitting(false);
       }
     },
-    [advanceOrFinish, currentCard, isUpdating, onMarkStatus]
+    [currentCard, isSubmitting, mode, onReviewCard, practiceIndex, queue.length]
   );
 
   const handleShuffle = () => {
-    setDeck(shuffleCards(deck));
-    setCurrentIndex(0);
+    setQueue((prev) => shuffleCards(prev));
+    setPracticeIndex(0);
     setIsFlipped(false);
-    setShowHint(false);
-    setSessionResults({});
-    setIsComplete(false);
-  };
-
-  const handleRestart = (onlyStillLearning: boolean) => {
-    const nextDeck = onlyStillLearning
-      ? deck.filter((card) => (sessionResults[card.id] ?? card.status) === 'learning')
-      : deck;
-    if (nextDeck.length === 0) return;
-    setDeck(nextDeck);
-    setCurrentIndex(0);
-    setIsFlipped(false);
-    setShowHint(false);
-    setSessionResults({});
+    setShowSentenceHint(false);
     setIsComplete(false);
   };
 
@@ -92,17 +193,23 @@ export default function FlashcardSession({
 
     const handleKeyDown = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
-      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'A')) {
+      if (
+        target &&
+        (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'A')
+      ) {
         return;
       }
 
       if (event.code === 'Space' || event.key === 'Enter') {
         event.preventDefault();
-        setIsFlipped((prev) => !prev);
-      } else if (isFlipped && event.key === '1') {
-        void handleRate('learning');
-      } else if (isFlipped && event.key === '2') {
-        void handleRate('known');
+        if (!isFlipped) {
+          setIsFlipped(true);
+        }
+      } else if (isFlipped) {
+        if (event.key === '1') void handleRate('again');
+        else if (event.key === '2') void handleRate('hard');
+        else if (event.key === '3') void handleRate('good');
+        else if (event.key === '4') void handleRate('easy');
       }
     };
 
@@ -110,54 +217,58 @@ export default function FlashcardSession({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [currentCard, handleRate, isComplete, isFlipped]);
 
-  const knownInSession = Object.values(sessionResults).filter((s) => s === 'known').length;
-  const learningInSession = Object.values(sessionResults).filter((s) => s === 'learning').length;
-
   if (isComplete || !currentCard) {
     return (
-      <div className="max-w-xl mx-auto py-10 px-4">
+      <div className="max-w-xl mx-auto py-12 px-4">
         <div className="bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-800 rounded-2xl p-8 shadow-sm text-center space-y-6">
           <div className="space-y-2">
             <span className="inline-block text-xs font-semibold uppercase tracking-wide px-3 py-1 rounded-full bg-green-100 dark:bg-green-900/40 text-green-700 dark:text-green-300">
-              Session Complete
+              {mode === 'due' ? 'Due Queue Clear' : 'Practice Complete'}
             </span>
             <h2 className="text-2xl font-bold text-gray-900 dark:text-white">
-              Reviewed {deck.length} {deck.length === 1 ? 'card' : 'cards'}
+              Congratulations! {reviewedCount}{' '}
+              {reviewedCount === 1 ? 'review' : 'reviews'} completed
             </h2>
+            <p className="text-xs text-gray-500 dark:text-gray-400">
+              {stats
+                ? `Today: ${stats.todayReviews} reviews • ${stats.currentStreak}d streak`
+                : 'Cards have been scheduled with SM-2 intervals.'}
+            </p>
           </div>
 
-          <div className="grid grid-cols-2 gap-3 text-left">
-            <div className="rounded-xl border border-amber-200 dark:border-amber-900/50 bg-amber-50/70 dark:bg-amber-950/20 p-4">
-              <p className="text-xs font-medium text-amber-800 dark:text-amber-300">Still learning</p>
-              <p className="text-2xl font-bold text-amber-900 dark:text-amber-200 mt-1">{learningInSession}</p>
-            </div>
-            <div className="rounded-xl border border-green-200 dark:border-green-900/50 bg-green-50/70 dark:bg-green-950/20 p-4">
-              <p className="text-xs font-medium text-green-800 dark:text-green-300">Known</p>
-              <p className="text-2xl font-bold text-green-900 dark:text-green-200 mt-1">{knownInSession}</p>
-            </div>
+          <div className="grid grid-cols-4 gap-2 text-center">
+            {RATING_BUTTONS.map((btn) => (
+              <div
+                key={btn.rating}
+                className="rounded-xl border border-gray-200 dark:border-zinc-800 bg-gray-50/70 dark:bg-zinc-800/50 py-3 px-2"
+              >
+                <p className={`text-[11px] font-semibold ${btn.intervalClass}`}>{btn.label}</p>
+                <p className="text-lg font-bold text-gray-900 dark:text-white mt-0.5 tabular-nums">
+                  {ratingCounts[btn.rating]}
+                </p>
+              </div>
+            ))}
           </div>
 
           <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
-            {learningInSession > 0 && (
+            {mode === 'practice' && initialCards.length > 0 && (
               <button
                 type="button"
-                onClick={() => handleRestart(true)}
-                className="px-4 py-2 rounded-full bg-amber-500 hover:bg-amber-600 text-white text-xs font-semibold transition-colors cursor-pointer"
+                onClick={() => {
+                  setPracticeIndex(0);
+                  setIsFlipped(false);
+                  setShowSentenceHint(false);
+                  setIsComplete(false);
+                }}
+                className="px-4 py-2 rounded-full border border-gray-300 dark:border-zinc-600 text-xs font-semibold text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-zinc-800 cursor-pointer"
               >
-                Review Still Learning ({learningInSession})
+                Practice Again
               </button>
             )}
             <button
               type="button"
-              onClick={() => handleRestart(false)}
-              className="px-4 py-2 rounded-full bg-green-600 hover:bg-green-700 text-white text-xs font-semibold transition-colors cursor-pointer"
-            >
-              Review All Again
-            </button>
-            <button
-              type="button"
               onClick={onExit}
-              className="px-4 py-2 rounded-full border border-gray-300 dark:border-zinc-600 text-xs font-medium text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
+              className="px-5 py-2 rounded-full bg-green-600 hover:bg-green-700 text-white text-xs font-semibold transition-colors cursor-pointer"
             >
               Back to Study Deck
             </button>
@@ -168,190 +279,240 @@ export default function FlashcardSession({
   }
 
   return (
-    <div className="max-w-2xl mx-auto py-8 px-4 space-y-5">
-      {/* Top Bar */}
-      <div className="flex items-center justify-between gap-3">
+    <div className="max-w-2xl mx-auto py-6 sm:py-10 px-4 flex flex-col min-h-[calc(100vh-7rem)] justify-between gap-5">
+      {/* Minimal Anki Top Bar: Back | Blue+Red+Green Queue Counts | Stats */}
+      <header className="flex items-center justify-between gap-3">
         <button
           type="button"
           onClick={onExit}
           className="inline-flex items-center gap-1.5 text-xs font-medium text-gray-600 dark:text-gray-300 hover:text-gray-900 dark:hover:text-white cursor-pointer"
         >
           <span>←</span>
-          <span>Back to Study Deck</span>
+          <span>Deck</span>
         </button>
 
-        <div className="flex items-center gap-3">
-          <span className="text-xs font-medium text-gray-500 dark:text-gray-400 tabular-nums">
-            Card {currentIndex + 1} of {deck.length}
+        {mode === 'due' ? (
+          <div
+            aria-label="Anki due queue counters"
+            className="flex items-center gap-2.5 text-sm font-bold tabular-nums"
+          >
+            <span
+              title="New cards"
+              className={`text-blue-600 dark:text-blue-400 ${
+                activeBucket === 'new' ? 'underline decoration-2 underline-offset-4' : 'opacity-80'
+              }`}
+            >
+              {queueCounts.new}
+            </span>
+            <span className="text-gray-300 dark:text-zinc-600 font-normal">+</span>
+            <span
+              title="Learning / relearning cards"
+              className={`text-red-600 dark:text-red-400 ${
+                activeBucket === 'learning'
+                  ? 'underline decoration-2 underline-offset-4'
+                  : 'opacity-80'
+              }`}
+            >
+              {queueCounts.learning}
+            </span>
+            <span className="text-gray-300 dark:text-zinc-600 font-normal">+</span>
+            <span
+              title="Review cards due"
+              className={`text-green-600 dark:text-green-400 ${
+                activeBucket === 'review' ? 'underline decoration-2 underline-offset-4' : 'opacity-80'
+              }`}
+            >
+              {queueCounts.review}
+            </span>
+          </div>
+        ) : (
+          <span className="text-xs font-semibold text-gray-600 dark:text-gray-300 tabular-nums">
+            Practice {practiceIndex + 1} / {queue.length}
           </span>
+        )}
+
+        <div className="flex items-center gap-2.5 text-xs text-gray-500 dark:text-gray-400">
+          {stats && (
+            <span className="hidden sm:inline tabular-nums">
+              {stats.todayReviews} today{stats.currentStreak > 0 ? ` • ${stats.currentStreak}d` : ''}
+            </span>
+          )}
           <button
             type="button"
             onClick={handleShuffle}
-            className="px-3 py-1 rounded-full border border-gray-300 dark:border-zinc-700 text-xs font-medium text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-zinc-800 cursor-pointer"
+            className="px-2.5 py-1 rounded-full border border-gray-200 dark:border-zinc-700 text-[11px] font-medium text-gray-600 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-zinc-800 cursor-pointer"
           >
             Shuffle
           </button>
         </div>
-      </div>
+      </header>
 
-      {/* Progress Bar */}
-      <div className="w-full h-1.5 rounded-full bg-gray-100 dark:bg-zinc-800 overflow-hidden">
+      {/* Centered Anki Card Canvas */}
+      <main className="flex-1 flex flex-col justify-center">
         <div
-          className="h-full rounded-full bg-green-600 dark:bg-green-500 transition-all"
-          style={{ width: `${progressPercent}%` }}
-        />
-      </div>
-
-      {/* Flashcard */}
-      <div
-        role="button"
-        tabIndex={0}
-        onClick={() => setIsFlipped((prev) => !prev)}
-        onKeyDown={(e) => {
-          if (e.target === e.currentTarget && (e.key === 'Enter' || e.code === 'Space')) {
-            e.preventDefault();
-            setIsFlipped((prev) => !prev);
+          role="button"
+          tabIndex={0}
+          onClick={() => {
+            if (!isFlipped) setIsFlipped(true);
+          }}
+          onKeyDown={(e) => {
+            if (
+              e.target === e.currentTarget &&
+              !isFlipped &&
+              (e.key === 'Enter' || e.code === 'Space')
+            ) {
+              e.preventDefault();
+              setIsFlipped(true);
+            }
+          }}
+          aria-label={
+            isFlipped
+              ? 'Answer shown. Choose Again, Hard, Good, or Easy below.'
+              : 'Card front. Click or press Space to show answer.'
           }
-        }}
-        aria-label={isFlipped ? 'Flashcard answer revealed. Click to show front.' : 'Flashcard front. Click to reveal answer.'}
-        className="min-h-[300px] bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-800 rounded-2xl p-6 sm:p-8 shadow-sm flex flex-col justify-between cursor-pointer select-none hover:border-gray-300 dark:hover:border-zinc-700 transition-colors"
-      >
-        <div className="flex items-center justify-between gap-2">
-          <VideoBadges level={currentCard.level} dialect={currentCard.dialect} size="sm" />
-          <span className="text-[11px] font-medium uppercase tracking-wide px-2 py-0.5 rounded bg-gray-100 dark:bg-zinc-800 text-gray-600 dark:text-gray-300">
-            {currentCard.status}
-          </span>
-        </div>
+          className={`min-h-[340px] bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-800 rounded-2xl p-6 sm:p-10 shadow-sm flex flex-col justify-between transition-colors ${
+            !isFlipped
+              ? 'cursor-pointer hover:border-gray-300 dark:hover:border-zinc-700 select-none'
+              : ''
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <VideoBadges level={currentCard.level} dialect={currentCard.dialect} size="sm" />
+            <span className="text-[11px] font-medium text-gray-400 dark:text-gray-500 tabular-nums">
+              {currentCard.cardState === 'review' && (currentCard.intervalDays ?? 0) > 0
+                ? `${Math.round(currentCard.intervalDays ?? 1)}d ivl • ease ${(
+                    currentCard.easeFactor ?? 2.5
+                  ).toFixed(2)}`
+                : currentCard.cardState || 'new'}
+            </span>
+          </div>
 
-        <div className="my-auto py-8 text-center space-y-4">
-          <h2 className="text-3xl sm:text-4xl font-bold text-gray-900 dark:text-white break-words">
-            {currentCard.term}
-          </h2>
+          <div className="my-auto py-8 text-center space-y-5">
+            <h2 className="text-3xl sm:text-4xl font-bold text-gray-900 dark:text-white break-words">
+              {currentCard.term}
+            </h2>
 
-          {!isFlipped ? (
-            <div className="space-y-3">
-              {currentCard.context && (
-                <div>
-                  {showHint ? (
-                    <p className="text-sm text-gray-600 dark:text-gray-400 italic max-w-md mx-auto">
+            {!isFlipped ? (
+              <div className="space-y-3">
+                {currentCard.context && (
+                  <div>
+                    {showSentenceHint ? (
+                      <p className="text-sm text-gray-600 dark:text-gray-400 italic max-w-md mx-auto">
+                        &ldquo;{currentCard.context}&rdquo;
+                      </p>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setShowSentenceHint(true);
+                        }}
+                        className="text-xs text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                      >
+                        Show sentence hint
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="space-y-4">
+                <hr className="border-gray-200 dark:border-zinc-800 max-w-md mx-auto" />
+
+                <p className="text-xl font-semibold text-green-700 dark:text-green-400">
+                  {currentCard.translation || (
+                    <span className="text-sm font-normal italic text-gray-400">
+                      No word translation saved
+                    </span>
+                  )}
+                </p>
+
+                {currentCard.context && (
+                  <div className="space-y-1 max-w-lg mx-auto">
+                    <p className="text-sm text-gray-700 dark:text-gray-300 italic">
                       &ldquo;{currentCard.context}&rdquo;
                     </p>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setShowHint(true);
-                      }}
-                      className="text-xs text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
-                    >
-                      Show sentence hint
-                    </button>
-                  )}
-                </div>
-              )}
-              <p className="text-xs text-gray-400 dark:text-gray-500">
-                Click card or press Space to reveal translation
-              </p>
-            </div>
-          ) : (
-            <div className="pt-4 border-t border-gray-100 dark:border-zinc-800 space-y-3">
-              <p className="text-xl font-semibold text-green-700 dark:text-green-400">
-                {currentCard.translation || (
-                  <span className="text-sm font-normal italic text-gray-400">
-                    No translation saved
-                  </span>
+                    {currentCard.contextTranslation && (
+                      <p className="text-xs text-gray-500 dark:text-gray-400">
+                        {currentCard.contextTranslation}
+                      </p>
+                    )}
+                  </div>
                 )}
-              </p>
 
-              {currentCard.context && (
-                <div className="space-y-1 max-w-lg mx-auto">
-                  <p className="text-sm text-gray-600 dark:text-gray-300 italic">
-                    &ldquo;{currentCard.context}&rdquo;
-                  </p>
-                  {currentCard.contextTranslation && (
-                    <p className="text-xs text-gray-500 dark:text-gray-400">
-                      {currentCard.contextTranslation}
-                    </p>
-                  )}
+                <div className="pt-1 text-xs text-gray-500 dark:text-gray-400">
+                  <Link
+                    href={`/videos/${currentCard.videoId}`}
+                    className="hover:text-green-600 dark:hover:text-green-400 hover:underline"
+                  >
+                    {currentCard.videoTitle || currentCard.videoId}
+                  </Link>
+                  {' • '}
+                  <span className="font-mono tabular-nums">
+                    @ {formatTimestamp(currentCard.timestampSec)}
+                  </span>
                 </div>
-              )}
-
-              <div className="pt-1 text-xs text-gray-500 dark:text-gray-400">
-                <Link
-                  href={`/videos/${currentCard.videoId}`}
-                  onClick={(e) => e.stopPropagation()}
-                  className="hover:text-green-600 dark:hover:text-green-400 hover:underline"
-                >
-                  {currentCard.videoTitle || currentCard.videoId}
-                </Link>
-                {' • '}
-                <span className="font-mono tabular-nums">
-                  @ {formatTimestamp(currentCard.timestampSec)}
-                </span>
               </div>
-            </div>
-          )}
+            )}
+          </div>
+
+          <div className="flex items-center justify-between text-[11px] text-gray-400 dark:text-gray-500">
+            <span>{isFlipped ? 'Rate recall below' : 'Press Space to show answer'}</span>
+            {currentCard.reps ? (
+              <span className="tabular-nums">
+                {currentCard.reps} {currentCard.reps === 1 ? 'rep' : 'reps'}
+                {currentCard.lapses ? ` • ${currentCard.lapses} lapses` : ''}
+              </span>
+            ) : (
+              <span>New card</span>
+            )}
+          </div>
         </div>
+      </main>
 
-        <div className="flex items-center justify-between text-[11px] text-gray-400 dark:text-gray-500">
-          <span>{isFlipped ? 'Back (Answer)' : 'Front (Recall)'}</span>
-          <span>Space: flip{isFlipped ? ' • 1: learning • 2: known' : ''}</span>
-        </div>
-      </div>
+      {error && (
+        <p role="alert" className="text-center text-xs text-red-600 dark:text-red-400">
+          {error}
+        </p>
+      )}
 
-      {/* Controls */}
-      <div className="flex items-center justify-between gap-3">
-        <button
-          type="button"
-          disabled={currentIndex === 0}
-          onClick={() => {
-            setCurrentIndex((prev) => Math.max(0, prev - 1));
-            setIsFlipped(false);
-            setShowHint(false);
-          }}
-          className="px-3.5 py-2 rounded-full border border-gray-300 dark:border-zinc-700 text-xs font-medium text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-zinc-800 disabled:opacity-40 cursor-pointer"
-        >
-          Previous
-        </button>
-
+      {/* Bottom Anki Control Dock */}
+      <footer className="pb-2">
         {!isFlipped ? (
-          <button
-            type="button"
-            onClick={() => setIsFlipped(true)}
-            className="px-6 py-2.5 rounded-full bg-gray-900 dark:bg-zinc-100 hover:bg-gray-800 dark:hover:bg-white text-white dark:text-zinc-900 text-xs font-semibold transition-colors cursor-pointer"
-          >
-            Show Answer
-          </button>
-        ) : (
-          <div className="flex items-center gap-2.5">
+          <div className="flex justify-center">
             <button
               type="button"
-              disabled={isUpdating}
-              onClick={() => void handleRate('learning')}
-              className="px-5 py-2.5 rounded-full bg-amber-500 hover:bg-amber-600 disabled:opacity-50 text-white text-xs font-semibold transition-colors cursor-pointer"
+              onClick={() => setIsFlipped(true)}
+              className="w-full sm:w-auto min-w-[220px] px-8 py-3 rounded-xl bg-gray-900 dark:bg-zinc-100 hover:bg-gray-800 dark:hover:bg-white text-white dark:text-zinc-900 text-sm font-semibold shadow-sm transition-colors cursor-pointer"
             >
-              Still learning
-            </button>
-            <button
-              type="button"
-              disabled={isUpdating}
-              onClick={() => void handleRate('known')}
-              className="px-5 py-2.5 rounded-full bg-green-600 hover:bg-green-700 disabled:opacity-50 text-white text-xs font-semibold transition-colors cursor-pointer"
-            >
-              Known
+              Show Answer
             </button>
           </div>
+        ) : (
+          <div className="grid grid-cols-4 gap-2 sm:gap-3">
+            {RATING_BUTTONS.map((btn) => {
+              const intervalLabel = currentPreviews?.[btn.rating] || btn.fallbackInterval;
+              return (
+                <button
+                  key={btn.rating}
+                  type="button"
+                  disabled={isSubmitting}
+                  onClick={() => void handleRate(btn.rating)}
+                  className={`flex flex-col items-center justify-center py-2.5 px-2 rounded-xl border transition-colors disabled:opacity-50 cursor-pointer ${btn.containerClass}`}
+                >
+                  <span className={`text-[11px] font-semibold tabular-nums ${btn.intervalClass}`}>
+                    {intervalLabel}
+                  </span>
+                  <span className="text-xs sm:text-sm font-bold mt-0.5">{btn.label}</span>
+                  <span className="text-[10px] opacity-60 mt-0.5 hidden sm:inline">
+                    [{btn.hotkey}]
+                  </span>
+                </button>
+              );
+            })}
+          </div>
         )}
-
-        <button
-          type="button"
-          onClick={advanceOrFinish}
-          className="px-3.5 py-2 rounded-full border border-gray-300 dark:border-zinc-700 text-xs font-medium text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-zinc-800 cursor-pointer"
-        >
-          Skip
-        </button>
-      </div>
+      </footer>
     </div>
   );
 }

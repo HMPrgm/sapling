@@ -2,6 +2,41 @@ import { Video } from './videos';
 
 export type VocabStatus = 'new' | 'learning' | 'known';
 export type CardState = 'new' | 'learning' | 'review' | 'relearning';
+export type ReviewRating = 'again' | 'hard' | 'good' | 'easy';
+
+export type RatingPreviewMap = Record<ReviewRating, string>;
+
+export interface DueQueueCounts {
+  new: number;
+  learning: number;
+  review: number;
+  totalDue: number;
+}
+
+export interface ReviewStats {
+  userId?: string;
+  totalReviews: number;
+  todayReviews: number;
+  todayNew: number;
+  currentStreak: number;
+  longestStreak: number;
+  lastReviewDate?: string;
+}
+
+export interface VocabLibraryResponse {
+  items: VocabItem[];
+  queueCounts?: DueQueueCounts;
+  reviewStats?: ReviewStats;
+  ratingPreviews?: Record<string, RatingPreviewMap>;
+}
+
+export interface ReviewVocabResponse {
+  item: VocabItem;
+  rating: ReviewRating;
+  intervalLabel: string;
+  nextPreviews?: RatingPreviewMap;
+  reviewStats?: ReviewStats;
+}
 
 export interface VocabItem {
   id: string;
@@ -106,8 +141,17 @@ export async function lookupDutchWord(
   return (await response.json()) as LookupResponse;
 }
 
-export async function fetchUserVocab(videoId?: string): Promise<VocabItem[]> {
-  const query = videoId ? `?videoId=${encodeURIComponent(videoId)}` : '';
+export async function fetchVocabLibrary(params?: {
+  videoId?: string;
+  dueOnly?: boolean;
+  includePreviews?: boolean;
+}): Promise<VocabLibraryResponse> {
+  const search = new URLSearchParams();
+  if (params?.videoId) search.set('videoId', params.videoId);
+  if (params?.dueOnly) search.set('dueOnly', 'true');
+  if (params?.includePreviews) search.set('includePreviews', 'true');
+
+  const query = search.toString() ? `?${search.toString()}` : '';
   const response = await fetch(`/api/vocab${query}`, {
     credentials: 'include',
     cache: 'no-store',
@@ -115,8 +159,111 @@ export async function fetchUserVocab(videoId?: string): Promise<VocabItem[]> {
   if (!response.ok) {
     throw new Error('Failed to load vocabulary');
   }
-  const data = (await response.json()) as { items?: VocabItem[] };
-  return data.items ?? [];
+  const data = (await response.json()) as Partial<VocabLibraryResponse>;
+  return {
+    items: data.items ?? [],
+    queueCounts: data.queueCounts,
+    reviewStats: data.reviewStats,
+    ratingPreviews: data.ratingPreviews,
+  };
+}
+
+export async function fetchUserVocab(videoId?: string): Promise<VocabItem[]> {
+  const data = await fetchVocabLibrary({ videoId });
+  return data.items;
+}
+
+export async function reviewVocabCard(
+  id: string,
+  rating: ReviewRating
+): Promise<ReviewVocabResponse> {
+  const response = await fetch(`/api/vocab/${encodeURIComponent(id)}/review`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    body: JSON.stringify({ rating }),
+  });
+  if (!response.ok) {
+    throw new Error('Failed to submit card review');
+  }
+  return (await response.json()) as ReviewVocabResponse;
+}
+
+export function isVocabItemDue(item: VocabItem, nowMs = Date.now()): boolean {
+  const state = item.cardState || 'new';
+  if (state === 'new') return true;
+  if (!item.dueAt) return true;
+  const dueMs = Date.parse(item.dueAt);
+  if (Number.isNaN(dueMs)) return true;
+  return dueMs <= nowMs;
+}
+
+export function countQueueBuckets(items: VocabItem[], nowMs = Date.now()): DueQueueCounts {
+  let newCount = 0;
+  let learningCount = 0;
+  let reviewCount = 0;
+  for (const item of items) {
+    if (!isVocabItemDue(item, nowMs)) continue;
+    const state = item.cardState || 'new';
+    if (state === 'new') newCount += 1;
+    else if (state === 'learning' || state === 'relearning') learningCount += 1;
+    else if (state === 'review') reviewCount += 1;
+  }
+  return {
+    new: newCount,
+    learning: learningCount,
+    review: reviewCount,
+    totalDue: newCount + learningCount + reviewCount,
+  };
+}
+
+export function sortDueVocabItems(items: VocabItem[]): VocabItem[] {
+  const priority = (item: VocabItem): number => {
+    const state = item.cardState || 'new';
+    if (state === 'learning' || state === 'relearning') return 0;
+    if (state === 'review') return 1;
+    return 2;
+  };
+  return [...items].sort((a, b) => {
+    const pa = priority(a);
+    const pb = priority(b);
+    if (pa !== pb) return pa - pb;
+    if (pa < 2 && a.dueAt && b.dueAt) {
+      return Date.parse(a.dueAt) - Date.parse(b.dueAt);
+    }
+    return Date.parse(a.createdAt) - Date.parse(b.createdAt);
+  });
+}
+
+export function formatDueBadge(
+  item: VocabItem,
+  nowMs = Date.now()
+): { label: string; isDue: boolean; bucket: 'new' | 'learning' | 'review' } {
+  const state = item.cardState || 'new';
+  if (state === 'new') {
+    return { label: 'New', isDue: true, bucket: 'new' };
+  }
+  if (isVocabItemDue(item, nowMs)) {
+    return state === 'learning' || state === 'relearning'
+      ? { label: 'Due (Learning)', isDue: true, bucket: 'learning' }
+      : { label: 'Due now', isDue: true, bucket: 'review' };
+  }
+
+  const diffMs = Math.max(0, Date.parse(item.dueAt || '') - nowMs);
+  const diffMins = Math.round(diffMs / 60000);
+  if (diffMins < 60) {
+    return { label: `Due in ${Math.max(1, diffMins)}m`, isDue: false, bucket: state === 'review' ? 'review' : 'learning' };
+  }
+  const diffHours = Math.round(diffMs / 3600000);
+  if (diffHours < 24) {
+    return { label: `Due in ${diffHours}h`, isDue: false, bucket: state === 'review' ? 'review' : 'learning' };
+  }
+  const diffDays = Math.round(diffMs / 86400000);
+  return {
+    label: diffDays === 1 ? 'Due tomorrow' : `Due in ${diffDays}d`,
+    isDue: false,
+    bucket: 'review',
+  };
 }
 
 export async function createVocabNote(params: {

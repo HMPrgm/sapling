@@ -5,13 +5,22 @@ import Link from 'next/link';
 import { useAuth } from '../../components/AuthProvider';
 import VideoBadges from '../../components/VideoBadges';
 import VocabExportMenu from '../../components/VocabExportMenu';
-import FlashcardSession from './FlashcardSession';
+import FlashcardSession, { StudyMode } from './FlashcardSession';
 import {
+  DueQueueCounts,
+  RatingPreviewMap,
+  ReviewRating,
+  ReviewStats,
   VocabItem,
   VocabStatus,
+  countQueueBuckets,
   deleteVocabNote,
-  fetchUserVocab,
+  fetchVocabLibrary,
+  formatDueBadge,
   formatTimestamp,
+  isVocabItemDue,
+  reviewVocabCard,
+  sortDueVocabItems,
   updateVocabNote,
 } from '../../lib/vocab';
 
@@ -58,8 +67,13 @@ export default function VocabDeckView() {
   const [editContextTranslation, setEditContextTranslation] = useState('');
   const [isSavingEdit, setIsSavingEdit] = useState(false);
 
-  // Flashcard session snapshot
-  const [studyCards, setStudyCards] = useState<VocabItem[] | null>(null);
+  // Flashcard session snapshot + SM-2 queue state
+  const [studySession, setStudySession] = useState<{
+    cards: VocabItem[];
+    mode: StudyMode;
+  } | null>(null);
+  const [previewsById, setPreviewsById] = useState<Record<string, RatingPreviewMap>>({});
+  const [reviewStats, setReviewStats] = useState<ReviewStats | undefined>(undefined);
 
   useEffect(() => {
     if (authLoading || !user) return;
@@ -67,9 +81,11 @@ export default function VocabDeckView() {
     let cancelled = false;
     const load = async () => {
       try {
-        const fetched = await fetchUserVocab();
+        const library = await fetchVocabLibrary({ includePreviews: true });
         if (!cancelled) {
-          setItems(fetched);
+          setItems(library.items);
+          if (library.ratingPreviews) setPreviewsById(library.ratingPreviews);
+          if (library.reviewStats) setReviewStats(library.reviewStats);
           setError('');
         }
       } catch {
@@ -130,6 +146,14 @@ export default function VocabDeckView() {
     [items]
   );
   const knownCount = useMemo(() => items.filter((i) => i.status === 'known').length, [items]);
+  const dueFilteredItems = useMemo(
+    () => sortDueVocabItems(filteredItems.filter((item) => isVocabItemDue(item))),
+    [filteredItems]
+  );
+  const dueQueueCounts: DueQueueCounts = useMemo(
+    () => countQueueBuckets(filteredItems),
+    [filteredItems]
+  );
 
   const hasActiveFilters =
     searchQuery.trim() !== '' ||
@@ -212,6 +236,18 @@ export default function VocabDeckView() {
     }
   };
 
+  const handleReviewCard = async (item: VocabItem, rating: ReviewRating) => {
+    const res = await reviewVocabCard(item.id, rating);
+    setItems((prev) => prev.map((entry) => (entry.id === item.id ? res.item : entry)));
+    if (res.nextPreviews) {
+      setPreviewsById((prev) => ({ ...prev, [item.id]: res.nextPreviews! }));
+    }
+    if (res.reviewStats) {
+      setReviewStats(res.reviewStats);
+    }
+    return res;
+  };
+
   if (authLoading || (user && isLoading)) {
     return (
       <div className="max-w-5xl mx-auto py-8 px-4 space-y-4">
@@ -251,12 +287,24 @@ export default function VocabDeckView() {
     );
   }
 
-  if (studyCards) {
+  if (studySession) {
     return (
       <FlashcardSession
-        initialCards={studyCards}
-        onMarkStatus={(item, status) => handlePatchItem(item, { status })}
-        onExit={() => setStudyCards(null)}
+        initialCards={studySession.cards}
+        mode={studySession.mode}
+        initialPreviews={previewsById}
+        initialStats={reviewStats}
+        onReviewCard={handleReviewCard}
+        onExit={() => {
+          setStudySession(null);
+          void fetchVocabLibrary({ includePreviews: true })
+            .then((lib) => {
+              setItems(lib.items);
+              if (lib.ratingPreviews) setPreviewsById(lib.ratingPreviews);
+              if (lib.reviewStats) setReviewStats(lib.reviewStats);
+            })
+            .catch(() => {});
+        }}
       />
     );
   }
@@ -273,23 +321,45 @@ export default function VocabDeckView() {
             <span className="px-2.5 py-1 rounded-full bg-gray-100 dark:bg-zinc-800 font-medium">
               {deckCount} in Study Deck
             </span>
-            <span className="px-2.5 py-1 rounded-full bg-amber-100/80 dark:bg-amber-900/30 text-amber-800 dark:text-amber-300 font-medium">
-              {learningCount} learning
+            <span className="px-2.5 py-1 rounded-full bg-blue-100/80 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300 font-medium tabular-nums">
+              {dueQueueCounts.new} new
             </span>
-            <span className="px-2.5 py-1 rounded-full bg-green-100/80 dark:bg-green-900/30 text-green-800 dark:text-green-300 font-medium">
-              {knownCount} known
+            <span className="px-2.5 py-1 rounded-full bg-red-100/80 dark:bg-red-900/30 text-red-700 dark:text-red-300 font-medium tabular-nums">
+              {dueQueueCounts.learning} learning
             </span>
+            <span className="px-2.5 py-1 rounded-full bg-green-100/80 dark:bg-green-900/30 text-green-700 dark:text-green-300 font-medium tabular-nums">
+              {dueQueueCounts.review} to review
+            </span>
+            <span className="hidden md:inline text-gray-400 dark:text-zinc-600">•</span>
+            <span className="hidden md:inline text-gray-500 dark:text-gray-400">
+              {learningCount} learning / {knownCount} known
+            </span>
+            {reviewStats && reviewStats.totalReviews > 0 && (
+              <span className="px-2.5 py-1 rounded-full bg-amber-100/70 dark:bg-amber-900/30 text-amber-800 dark:text-amber-300 font-medium tabular-nums">
+                {reviewStats.todayReviews} today • {reviewStats.currentStreak}d streak
+              </span>
+            )}
           </div>
         </div>
 
-        <div className="flex items-center gap-2 self-start sm:self-center">
+        <div className="flex flex-wrap items-center gap-2 self-start sm:self-center">
+          <button
+            type="button"
+            disabled={dueFilteredItems.length === 0}
+            onClick={() => setStudySession({ cards: dueFilteredItems, mode: 'due' })}
+            className="px-4 py-2 rounded-full bg-green-600 hover:bg-green-700 disabled:opacity-50 text-white text-xs font-semibold transition-colors cursor-pointer"
+          >
+            {dueFilteredItems.length > 0
+              ? `Study Due Cards (${dueFilteredItems.length})`
+              : 'All Caught Up (0 due)'}
+          </button>
           <button
             type="button"
             disabled={filteredItems.length === 0}
-            onClick={() => setStudyCards(filteredItems)}
-            className="px-4 py-2 rounded-full bg-green-600 hover:bg-green-700 disabled:opacity-50 text-white text-xs font-semibold transition-colors cursor-pointer"
+            onClick={() => setStudySession({ cards: filteredItems, mode: 'practice' })}
+            className="px-3.5 py-2 rounded-full border border-gray-300 dark:border-zinc-600 hover:bg-gray-50 dark:hover:bg-zinc-800 disabled:opacity-50 text-gray-700 dark:text-gray-200 text-xs font-medium transition-colors cursor-pointer"
           >
-            Study Flashcards ({filteredItems.length})
+            Practice All ({filteredItems.length})
           </button>
           <VocabExportMenu
             items={filteredItems}
@@ -456,159 +526,180 @@ export default function VocabDeckView() {
         </div>
       ) : (
         <div className="space-y-3">
-          {filteredItems.map((item) => (
-            <div
-              key={item.id}
-              className="bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-800 rounded-2xl p-4 shadow-xs"
-            >
-              {editingId === item.id ? (
-                <div className="space-y-2.5">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                    <input
-                      type="text"
-                      value={editTerm}
-                      onChange={(e) => setEditTerm(e.target.value)}
-                      aria-label="Edit term"
-                      className="px-3 py-2 text-sm rounded-xl border border-gray-300 dark:border-zinc-600 bg-gray-50 dark:bg-zinc-950 text-gray-900 dark:text-white"
-                    />
-                    <input
-                      type="text"
-                      value={editTranslation}
-                      onChange={(e) => setEditTranslation(e.target.value)}
-                      placeholder="Translation"
-                      aria-label="Edit translation"
-                      className="px-3 py-2 text-sm rounded-xl border border-gray-300 dark:border-zinc-600 bg-gray-50 dark:bg-zinc-950 text-gray-900 dark:text-white"
-                    />
-                  </div>
-                  <input
-                    type="text"
-                    value={editContext}
-                    onChange={(e) => setEditContext(e.target.value)}
-                    placeholder="Context sentence or note"
-                    aria-label="Edit context"
-                    className="w-full px-3 py-2 text-xs rounded-xl border border-gray-300 dark:border-zinc-600 bg-gray-50 dark:bg-zinc-950 text-gray-900 dark:text-white"
-                  />
-                  <input
-                    type="text"
-                    value={editContextTranslation}
-                    onChange={(e) => setEditContextTranslation(e.target.value)}
-                    placeholder="Sentence English translation (optional)"
-                    aria-label="Edit sentence translation"
-                    className="w-full px-3 py-2 text-xs rounded-xl border border-gray-300 dark:border-zinc-600 bg-gray-50 dark:bg-zinc-950 text-gray-900 dark:text-white"
-                  />
-                  <div className="flex justify-end gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setEditingId(null)}
-                      className="px-3 py-1.5 text-xs rounded-lg border border-gray-300 dark:border-zinc-600 text-gray-700 dark:text-gray-300 cursor-pointer"
-                    >
-                      Cancel
-                    </button>
-                    <button
-                      type="button"
-                      disabled={isSavingEdit || !editTerm.trim()}
-                      onClick={() => void handleSaveEdit(item)}
-                      className="px-3.5 py-1.5 text-xs rounded-lg bg-green-600 hover:bg-green-700 disabled:opacity-50 text-white font-semibold cursor-pointer"
-                    >
-                      {isSavingEdit ? 'Saving...' : 'Save'}
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-                  <div className="min-w-0 space-y-1.5">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="text-base font-bold text-gray-900 dark:text-white">
-                        {item.term}
-                      </span>
-                      <VideoBadges level={item.level} dialect={item.dialect} size="sm" />
-                      {item.inDeck && (
-                        <span className="text-[11px] font-medium px-2 py-0.5 rounded bg-green-100 dark:bg-green-900/40 text-green-700 dark:text-green-300">
-                          In Deck
-                        </span>
-                      )}
+          {filteredItems.map((item) => {
+            const dueBadge = formatDueBadge(item);
+            const dueBadgeClass = !dueBadge.isDue
+              ? 'bg-gray-100 dark:bg-zinc-800 text-gray-600 dark:text-gray-400'
+              : dueBadge.bucket === 'new'
+                ? 'bg-blue-100 dark:bg-blue-900/40 text-blue-700 dark:text-blue-300'
+                : dueBadge.bucket === 'learning'
+                  ? 'bg-red-100 dark:bg-red-900/40 text-red-700 dark:text-red-300'
+                  : 'bg-amber-100 dark:bg-amber-900/40 text-amber-800 dark:text-amber-300';
+
+            return (
+              <div
+                key={item.id}
+                className="bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-800 rounded-2xl p-4 shadow-xs"
+              >
+                {editingId === item.id ? (
+                  <div className="space-y-2.5">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <input
+                        type="text"
+                        value={editTerm}
+                        onChange={(e) => setEditTerm(e.target.value)}
+                        aria-label="Edit term"
+                        className="px-3 py-2 text-sm rounded-xl border border-gray-300 dark:border-zinc-600 bg-gray-50 dark:bg-zinc-950 text-gray-900 dark:text-white"
+                      />
+                      <input
+                        type="text"
+                        value={editTranslation}
+                        onChange={(e) => setEditTranslation(e.target.value)}
+                        placeholder="Translation"
+                        aria-label="Edit translation"
+                        className="px-3 py-2 text-sm rounded-xl border border-gray-300 dark:border-zinc-600 bg-gray-50 dark:bg-zinc-950 text-gray-900 dark:text-white"
+                      />
                     </div>
-
-                    {item.translation && (
-                      <p className="text-sm text-gray-700 dark:text-gray-300">{item.translation}</p>
-                    )}
-                    {item.context && (
-                      <p className="text-xs text-gray-500 dark:text-gray-400 italic">
-                        &ldquo;{item.context}&rdquo;
-                      </p>
-                    )}
-                    {item.contextTranslation && (
-                      <p className="text-xs text-gray-500 dark:text-gray-400">
-                        {item.contextTranslation}
-                      </p>
-                    )}
-
-                    <div className="flex items-center gap-2 text-xs text-gray-500 dark:text-gray-400 pt-0.5">
-                      <Link
-                        href={`/videos/${item.videoId}`}
-                        className="hover:text-green-600 dark:hover:text-green-400 hover:underline truncate max-w-md"
+                    <input
+                      type="text"
+                      value={editContext}
+                      onChange={(e) => setEditContext(e.target.value)}
+                      placeholder="Context sentence or note"
+                      aria-label="Edit context"
+                      className="w-full px-3 py-2 text-xs rounded-xl border border-gray-300 dark:border-zinc-600 bg-gray-50 dark:bg-zinc-950 text-gray-900 dark:text-white"
+                    />
+                    <input
+                      type="text"
+                      value={editContextTranslation}
+                      onChange={(e) => setEditContextTranslation(e.target.value)}
+                      placeholder="Sentence English translation (optional)"
+                      aria-label="Edit sentence translation"
+                      className="w-full px-3 py-2 text-xs rounded-xl border border-gray-300 dark:border-zinc-600 bg-gray-50 dark:bg-zinc-950 text-gray-900 dark:text-white"
+                    />
+                    <div className="flex justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setEditingId(null)}
+                        className="px-3 py-1.5 text-xs rounded-lg border border-gray-300 dark:border-zinc-600 text-gray-700 dark:text-gray-300 cursor-pointer"
                       >
-                        {item.videoTitle || item.videoId}
-                      </Link>
-                      <span aria-hidden="true">•</span>
-                      <span className="font-mono tabular-nums">
-                        @ {formatTimestamp(item.timestampSec)}
-                      </span>
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isSavingEdit || !editTerm.trim()}
+                        onClick={() => void handleSaveEdit(item)}
+                        className="px-3.5 py-1.5 text-xs rounded-lg bg-green-600 hover:bg-green-700 disabled:opacity-50 text-white font-semibold cursor-pointer"
+                      >
+                        {isSavingEdit ? 'Saving...' : 'Save'}
+                      </button>
                     </div>
                   </div>
+                ) : (
+                  <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+                    <div className="min-w-0 space-y-1.5">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-base font-bold text-gray-900 dark:text-white">
+                          {item.term}
+                        </span>
+                        <VideoBadges level={item.level} dialect={item.dialect} size="sm" />
+                        <span
+                          title={
+                            item.reps
+                              ? `${item.reps} reps • ease ${(item.easeFactor ?? 2.5).toFixed(2)}`
+                              : 'Not reviewed yet'
+                          }
+                          className={`text-[11px] font-medium px-2 py-0.5 rounded ${dueBadgeClass}`}
+                        >
+                          {dueBadge.label}
+                        </span>
+                        {item.inDeck && (
+                          <span className="text-[11px] font-medium px-2 py-0.5 rounded bg-green-100 dark:bg-green-900/40 text-green-700 dark:text-green-300">
+                            In Deck
+                          </span>
+                        )}
+                      </div>
 
-                  <div className="flex flex-wrap items-center gap-2 flex-shrink-0">
-                    <div className="inline-flex rounded-lg border border-gray-200 dark:border-zinc-700 overflow-hidden">
-                      {STATUS_OPTIONS.map((opt) => {
-                        const active = item.status === opt.value;
-                        return (
-                          <button
-                            key={opt.value}
-                            type="button"
-                            onClick={() => void handlePatchItem(item, { status: opt.value })}
-                            className={`px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer ${
-                              active
-                                ? opt.activeClass
-                                : 'bg-white dark:bg-zinc-900 text-gray-600 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-zinc-800'
-                            }`}
-                          >
-                            {opt.label}
-                          </button>
-                        );
-                      })}
+                      {item.translation && (
+                        <p className="text-sm text-gray-700 dark:text-gray-300">{item.translation}</p>
+                      )}
+                      {item.context && (
+                        <p className="text-xs text-gray-500 dark:text-gray-400 italic">
+                          &ldquo;{item.context}&rdquo;
+                        </p>
+                      )}
+                      {item.contextTranslation && (
+                        <p className="text-xs text-gray-500 dark:text-gray-400">
+                          {item.contextTranslation}
+                        </p>
+                      )}
+
+                      <div className="flex items-center gap-2 text-xs text-gray-500 dark:text-gray-400 pt-0.5">
+                        <Link
+                          href={`/videos/${item.videoId}`}
+                          className="hover:text-green-600 dark:hover:text-green-400 hover:underline truncate max-w-md"
+                        >
+                          {item.videoTitle || item.videoId}
+                        </Link>
+                        <span aria-hidden="true">•</span>
+                        <span className="font-mono tabular-nums">
+                          @ {formatTimestamp(item.timestampSec)}
+                        </span>
+                      </div>
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={() => void handlePatchItem(item, { inDeck: !item.inDeck })}
-                      className={`px-2.5 py-1 rounded-lg border text-[11px] font-medium transition-colors cursor-pointer ${
-                        item.inDeck
-                          ? 'border-green-300 dark:border-green-800 text-green-700 dark:text-green-300 hover:bg-green-50 dark:hover:bg-green-950/30'
-                          : 'border-gray-300 dark:border-zinc-700 text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-zinc-800'
-                      }`}
-                    >
-                      {item.inDeck ? 'Remove from Deck' : 'Add to Deck'}
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2 flex-shrink-0">
+                      <div className="inline-flex rounded-lg border border-gray-200 dark:border-zinc-700 overflow-hidden">
+                        {STATUS_OPTIONS.map((opt) => {
+                          const active = item.status === opt.value;
+                          return (
+                            <button
+                              key={opt.value}
+                              type="button"
+                              onClick={() => void handlePatchItem(item, { status: opt.value })}
+                              className={`px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer ${
+                                active
+                                  ? opt.activeClass
+                                  : 'bg-white dark:bg-zinc-900 text-gray-600 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-zinc-800'
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          );
+                        })}
+                      </div>
 
-                    <button
-                      type="button"
-                      onClick={() => startEditing(item)}
-                      className="px-2 py-1 text-xs text-gray-500 hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-200 cursor-pointer"
-                    >
-                      Edit
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void handleDeleteItem(item)}
-                      className="px-2 py-1 text-xs text-red-500 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300 cursor-pointer"
-                    >
-                      Delete
-                    </button>
+                      <button
+                        type="button"
+                        onClick={() => void handlePatchItem(item, { inDeck: !item.inDeck })}
+                        className={`px-2.5 py-1 rounded-lg border text-[11px] font-medium transition-colors cursor-pointer ${
+                          item.inDeck
+                            ? 'border-green-300 dark:border-green-800 text-green-700 dark:text-green-300 hover:bg-green-50 dark:hover:bg-green-950/30'
+                            : 'border-gray-300 dark:border-zinc-700 text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-zinc-800'
+                        }`}
+                      >
+                        {item.inDeck ? 'Remove from Deck' : 'Add to Deck'}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => startEditing(item)}
+                        className="px-2 py-1 text-xs text-gray-500 hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-200 cursor-pointer"
+                      >
+                        Edit
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleDeleteItem(item)}
+                        className="px-2 py-1 text-xs text-red-500 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300 cursor-pointer"
+                      >
+                        Delete
+                      </button>
+                    </div>
                   </div>
-                </div>
-              )}
-            </div>
-          ))}
+                )}
+              </div>
+            );
+          })}
         </div>
       )}
     </div>
