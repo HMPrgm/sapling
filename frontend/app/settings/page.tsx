@@ -22,7 +22,7 @@ export default function SettingsPage() {
               href="/vocab"
               className="px-3.5 py-1.5 rounded-full border border-gray-300 dark:border-zinc-700 text-xs font-medium text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-zinc-800 transition-colors"
             >
-              Back to Study Deck
+              Back to Vocab
             </Link>
           </div>
 

@@ -356,7 +356,7 @@ export default function FlashcardSession({
               onClick={onExit}
               className="px-5 py-2 rounded-full bg-green-600 hover:bg-green-700 text-white text-xs font-semibold transition-colors cursor-pointer"
             >
-              Back to Study Deck
+              Back to Vocab
             </button>
           </div>
         </div>
@@ -374,7 +374,7 @@ export default function FlashcardSession({
           className="inline-flex items-center gap-1.5 text-xs font-medium text-gray-600 dark:text-gray-300 hover:text-gray-900 dark:hover:text-white cursor-pointer"
         >
           <span>←</span>
-          <span>Deck</span>
+          <span>Vocab</span>
         </button>
 
         {mode === 'due' ? (

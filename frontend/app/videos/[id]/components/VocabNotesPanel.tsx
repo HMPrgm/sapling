@@ -263,7 +263,7 @@ export default function VocabNotesPanel({
       {/* Panel Header */}
       <div className="flex items-center justify-between gap-2 pb-3 border-b border-gray-100 dark:border-zinc-800">
         <div className="flex items-center gap-2">
-          <h2 className="text-base font-semibold text-gray-900 dark:text-white">Vocab Notes</h2>
+          <h2 className="text-base font-semibold text-gray-900 dark:text-white">Vocab</h2>
           <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-gray-100 dark:bg-zinc-800 text-gray-700 dark:text-gray-300 tabular-nums">
             {notes.length}
           </span>
@@ -283,7 +283,7 @@ export default function VocabNotesPanel({
       {/* Guest Banner */}
       {!authLoading && !isAuthenticated && (
         <div className="mt-3 rounded-xl border border-amber-200 dark:border-amber-900/60 bg-amber-50 dark:bg-amber-950/30 px-3 py-2.5 text-xs text-amber-900 dark:text-amber-200 flex items-center justify-between gap-2">
-          <span>Notes saved locally in this browser.</span>
+          <span>Vocab saved locally in this browser.</span>
           <Link
             href={`/login?next=${encodeURIComponent(`/videos/${video.id}`)}`}
             className="font-semibold text-green-700 dark:text-green-400 hover:underline whitespace-nowrap"
@@ -598,11 +598,6 @@ export default function VocabNotesPanel({
                         <span className="text-sm font-semibold text-gray-900 dark:text-white break-words">
                           {note.term}
                         </span>
-                        {note.inDeck && (
-                          <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-green-100 dark:bg-green-900/40 text-green-700 dark:text-green-300">
-                            In Deck
-                          </span>
-                        )}
                       </div>
                       {note.translation && (
                         <p className="text-xs text-gray-700 dark:text-gray-300 mt-0.5 break-words">

@@ -415,7 +415,7 @@ export async function createVocabNote(params: {
       context: context.trim(),
       contextTranslation: contextTranslation.trim(),
       timestampSec,
-      inDeck: false,
+      inDeck: true,
       status: 'new',
       createdAt: nowIso,
       updatedAt: nowIso,
@@ -438,6 +438,7 @@ export async function createVocabNote(params: {
       context: context.trim(),
       contextTranslation: contextTranslation.trim(),
       timestampSec,
+      inDeck: true,
     }),
   });
   if (!response.ok) {

@@ -117,7 +117,7 @@ export default function Header({ searchQuery, onSearchChange }: HeaderProps) {
               href="/vocab"
               className="hidden sm:inline-flex items-center px-3 py-1.5 rounded-full text-xs font-medium text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-zinc-800 transition-colors"
             >
-              Study Deck
+              Vocab
             </Link>
             <Link
               href="/settings"
@@ -154,7 +154,7 @@ export default function Header({ searchQuery, onSearchChange }: HeaderProps) {
                   onClick={() => setMenuOpen(false)}
                   className="block w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-zinc-700/60 transition-colors"
                 >
-                  Study Deck
+                  Vocab
                 </Link>
                 <Link
                   href="/profile"

@@ -15,7 +15,6 @@ import {
 } from '../../../lib/settings';
 import {
   VocabItem,
-  addVocabToDeck,
   createVocabNote,
   deleteVocabNote,
   fetchUserVocab,
@@ -182,13 +181,6 @@ export default function SingleVideoView({ videoId }: { videoId: string }) {
     [notes, user, video]
   );
 
-  const handleAddToDeck = useCallback(async (ids: string[]) => {
-    const updated = await addVocabToDeck(ids);
-    const updatedById = new Map(updated.map((item) => [item.id, item]));
-    setNotes((prev) => prev.map((item) => updatedById.get(item.id) ?? item));
-    return updated;
-  }, []);
-
   const openReviewModal = useCallback((fromEnd: boolean) => {
     setReviewFromVideoEnd(fromEnd);
     setIsReviewOpen(true);
@@ -286,7 +278,6 @@ export default function SingleVideoView({ videoId }: { videoId: string }) {
         isAuthenticated={Boolean(user)}
         onClose={() => setIsReviewOpen(false)}
         onUpdateNote={handleUpdateNote}
-        onAddToDeck={handleAddToDeck}
       />
     </>
   );

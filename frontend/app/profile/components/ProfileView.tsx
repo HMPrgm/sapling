@@ -103,7 +103,7 @@ export default function ProfileView() {
   }
 
   const memberSince = formatMemberSince(user.createdAt);
-  const inDeckCount = vocabItems.filter((item) => item.inDeck).length;
+  const totalVocabCount = vocabItems.length;
   const learnedCount = vocabItems.filter((item) => item.status === 'known').length;
 
   const progressStats: StatCard[] = [
@@ -126,9 +126,9 @@ export default function ProfileView() {
       label: 'Vocab Learned',
       value: `${learnedCount} ${learnedCount === 1 ? 'word' : 'words'}`,
       description:
-        vocabItems.length > 0
-          ? `${inDeckCount} in study deck • ${vocabItems.length} noted`
-          : 'Words marked known in your study deck',
+        totalVocabCount > 0
+          ? `${totalVocabCount} total saved in Vocab`
+          : 'Words marked known in your Vocab',
     },
   ];
 
@@ -156,8 +156,8 @@ export default function ProfileView() {
     },
     {
       title: 'First 25 Words',
-      description: 'Note and save 25 vocabulary words to your study deck.',
-      current: Math.min(25, inDeckCount),
+      description: 'Save 25 vocabulary words while watching videos.',
+      current: Math.min(25, totalVocabCount),
       target: 25,
       unit: 'words',
     },
@@ -196,7 +196,7 @@ export default function ProfileView() {
             href="/vocab"
             className="px-4 py-2 rounded-full bg-green-600 hover:bg-green-700 text-white text-sm font-semibold transition-colors"
           >
-            Study Deck
+            Vocab
           </Link>
           <Link
             href="/"
