@@ -213,7 +213,7 @@ func TestVocabCRUDFiltersDeckAndIsolation(t *testing.T) {
 	}
 
 	// 2. Create a second Flemish note
-	bodyFL := `{"videoId":"aU-BqBL7tZs","term":"amai","translation":"wow","timestampSec":12}`
+	bodyFL := `{"videoId":"aU-BqBL7tZs","term":"amai","translation":"wow","context":"Amai, dat is mooi!","contextTranslation":"Wow, that is nice!","timestampSec":12}`
 	reqFL := httptest.NewRequest(http.MethodPost, "/api/vocab", strings.NewReader(bodyFL))
 	reqFL.AddCookie(cookieA)
 	recFL := httptest.NewRecorder()
@@ -597,5 +597,119 @@ func TestVocabReviewSM2FlowAndDueQueue(t *testing.T) {
 	_ = json.NewDecoder(dueAfterRec.Body).Decode(&afterResp)
 	if len(afterResp.Items) != 1 || afterResp.Items[0].ID != "srs-due-review" {
 		t.Fatalf("expected graduated card no longer due now, got %+v", afterResp.Items)
+	}
+}
+
+func TestVocabCreateAndPatchValidationEnforcement(t *testing.T) {
+	mux, sessions, vocabStore := newVocabTestMux(t)
+	cookie := authCookieForUser(t, sessions, "user-val")
+
+	// 1. POST missing required fields returns 400 with fieldErrors
+	createCases := []struct {
+		name         string
+		body         string
+		wantMissing  []string
+	}{
+		{
+			name:        "missing all text fields",
+			body:        `{"videoId":"ZjxhGCbznis","term":" ","translation":"","context":"","contextTranslation":""}`,
+			wantMissing: []string{"term", "translation", "context", "contextTranslation"},
+		},
+		{
+			name:        "missing context and contextTranslation",
+			body:        `{"videoId":"ZjxhGCbznis","term":"gezellig","translation":"cozy"}`,
+			wantMissing: []string{"context", "contextTranslation"},
+		},
+		{
+			name:        "missing translation",
+			body:        `{"videoId":"ZjxhGCbznis","term":"gezellig","context":"Het was gezellig.","contextTranslation":"It was cozy."}`,
+			wantMissing: []string{"translation"},
+		},
+	}
+
+	for _, tc := range createCases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/api/vocab", strings.NewReader(tc.body))
+			req.AddCookie(cookie)
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, req)
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("expected 400, got %d: %s", rec.Code, rec.Body.String())
+			}
+			var errResp struct {
+				Error       string            `json:"error"`
+				FieldErrors map[string]string `json:"fieldErrors"`
+			}
+			if err := json.NewDecoder(rec.Body).Decode(&errResp); err != nil {
+				t.Fatalf("decode validation error: %v", err)
+			}
+			if errResp.Error == "" {
+				t.Fatalf("expected non-empty error summary")
+			}
+			for _, field := range tc.wantMissing {
+				if errResp.FieldErrors[field] == "" {
+					t.Fatalf("expected fieldErrors[%q] to be set, got %+v", field, errResp.FieldErrors)
+				}
+			}
+		})
+	}
+
+	// 2. Valid POST creates item
+	okReq := httptest.NewRequest(
+		http.MethodPost,
+		"/api/vocab",
+		strings.NewReader(`{"videoId":"ZjxhGCbznis","term":"gezellig","translation":"cozy","context":"Het was heel gezellig.","contextTranslation":"It was very cozy.","timestampSec":74}`),
+	)
+	okReq.AddCookie(cookie)
+	okRec := httptest.NewRecorder()
+	mux.ServeHTTP(okRec, okReq)
+	if okRec.Code != http.StatusCreated {
+		t.Fatalf("expected 201 for valid POST, got %d: %s", okRec.Code, okRec.Body.String())
+	}
+	var okResp struct {
+		Item models.VocabItem `json:"item"`
+	}
+	_ = json.NewDecoder(okRec.Body).Decode(&okResp)
+
+	// 3. PATCH attempting to clear required fields returns 400 with fieldErrors
+	clearReq := httptest.NewRequest(
+		http.MethodPatch,
+		"/api/vocab/"+okResp.Item.ID,
+		strings.NewReader(`{"context":"   ","contextTranslation":""}`),
+	)
+	clearReq.AddCookie(cookie)
+	clearRec := httptest.NewRecorder()
+	mux.ServeHTTP(clearRec, clearReq)
+	if clearRec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 when clearing context/contextTranslation, got %d: %s", clearRec.Code, clearRec.Body.String())
+	}
+	var clearErr struct {
+		FieldErrors map[string]string `json:"fieldErrors"`
+	}
+	_ = json.NewDecoder(clearRec.Body).Decode(&clearErr)
+	if clearErr.FieldErrors["context"] == "" || clearErr.FieldErrors["contextTranslation"] == "" {
+		t.Fatalf("expected fieldErrors for cleared fields, got %+v", clearErr.FieldErrors)
+	}
+
+	// 4. Legacy items without context still allow status/deck toggles via PATCH
+	now := time.Now().UTC()
+	if err := vocabStore.SaveVocab(context.Background(), models.VocabItem{
+		ID:          "legacy-note",
+		UserID:      "user-val",
+		VideoID:     "ZjxhGCbznis",
+		Term:        "fiets",
+		Translation: "bike",
+		Status:      models.VocabStatusNew,
+		CreatedAt:   now,
+		UpdatedAt:   now,
+	}); err != nil {
+		t.Fatalf("seed legacy note: %v", err)
+	}
+	statusReq := httptest.NewRequest(http.MethodPatch, "/api/vocab/legacy-note", strings.NewReader(`{"status":"learning","inDeck":true}`))
+	statusReq.AddCookie(cookie)
+	statusRec := httptest.NewRecorder()
+	mux.ServeHTTP(statusRec, statusReq)
+	if statusRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 toggling status/deck on legacy note, got %d: %s", statusRec.Code, statusRec.Body.String())
 	}
 }

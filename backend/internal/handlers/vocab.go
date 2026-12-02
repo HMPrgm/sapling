@@ -74,6 +74,39 @@ func requireSessionUserID(w http.ResponseWriter, r *http.Request, sessions *auth
 	return userID, true
 }
 
+type vocabFieldErrors map[string]string
+
+func writeVocabValidationError(w http.ResponseWriter, fieldErrors vocabFieldErrors, multiMsg string) {
+	msg := multiMsg
+	if len(fieldErrors) == 1 {
+		for _, fieldMsg := range fieldErrors {
+			msg = fieldMsg
+			break
+		}
+	}
+	writeJSON(w, http.StatusBadRequest, map[string]any{
+		"error":       msg,
+		"fieldErrors": fieldErrors,
+	})
+}
+
+func validateRequiredVocabCreate(term, translation, ctxText, ctxTranslation string) vocabFieldErrors {
+	errs := make(vocabFieldErrors)
+	if term == "" {
+		errs["term"] = "Word or phrase is required."
+	}
+	if translation == "" {
+		errs["translation"] = "Word English translation is required."
+	}
+	if ctxText == "" {
+		errs["context"] = "Sentence is required."
+	}
+	if ctxTranslation == "" {
+		errs["contextTranslation"] = "Sentence English translation is required."
+	}
+	return errs
+}
+
 func (h *VocabHandler) requireUserID(w http.ResponseWriter, r *http.Request) (string, bool) {
 	return requireSessionUserID(w, r, h.Sessions)
 }
@@ -193,12 +226,16 @@ func (h *VocabHandler) CreateVocab(w http.ResponseWriter, r *http.Request) {
 
 	videoID := strings.TrimSpace(req.VideoID)
 	term := strings.TrimSpace(req.Term)
+	translation := strings.TrimSpace(req.Translation)
+	contextText := strings.TrimSpace(req.Context)
+	contextTranslation := strings.TrimSpace(req.ContextTranslation)
+
 	if videoID == "" {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "videoId is required"})
 		return
 	}
-	if term == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "term is required"})
+	if fieldErrs := validateRequiredVocabCreate(term, translation, contextText, contextTranslation); len(fieldErrs) > 0 {
+		writeVocabValidationError(w, fieldErrs, "Word, translation, sentence, and sentence translation are all required.")
 		return
 	}
 
@@ -247,9 +284,9 @@ func (h *VocabHandler) CreateVocab(w http.ResponseWriter, r *http.Request) {
 		Dialect:            dialect,
 		Level:              level,
 		Term:               term,
-		Translation:        req.Translation,
-		Context:            req.Context,
-		ContextTranslation: req.ContextTranslation,
+		Translation:        translation,
+		Context:            contextText,
+		ContextTranslation: contextTranslation,
 		TimestampSec:       req.TimestampSec,
 		InDeck:             req.InDeck,
 		Status:             statusVal,
@@ -299,22 +336,42 @@ func (h *VocabHandler) UpdateVocab(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	patchErrs := make(vocabFieldErrors)
 	if req.Term != nil {
 		trimmed := strings.TrimSpace(*req.Term)
 		if trimmed == "" {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "term cannot be empty"})
-			return
+			patchErrs["term"] = "Word or phrase cannot be empty."
+		} else {
+			existing.Term = trimmed
 		}
-		existing.Term = trimmed
 	}
 	if req.Translation != nil {
-		existing.Translation = *req.Translation
+		trimmed := strings.TrimSpace(*req.Translation)
+		if trimmed == "" {
+			patchErrs["translation"] = "Word English translation cannot be empty."
+		} else {
+			existing.Translation = trimmed
+		}
 	}
 	if req.Context != nil {
-		existing.Context = *req.Context
+		trimmed := strings.TrimSpace(*req.Context)
+		if trimmed == "" {
+			patchErrs["context"] = "Sentence cannot be empty."
+		} else {
+			existing.Context = trimmed
+		}
 	}
 	if req.ContextTranslation != nil {
-		existing.ContextTranslation = *req.ContextTranslation
+		trimmed := strings.TrimSpace(*req.ContextTranslation)
+		if trimmed == "" {
+			patchErrs["contextTranslation"] = "Sentence English translation cannot be empty."
+		} else {
+			existing.ContextTranslation = trimmed
+		}
+	}
+	if len(patchErrs) > 0 {
+		writeVocabValidationError(w, patchErrs, "Required note fields cannot be cleared.")
+		return
 	}
 	if req.TimestampSec != nil {
 		existing.TimestampSec = *req.TimestampSec
