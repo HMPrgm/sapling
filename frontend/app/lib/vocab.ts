@@ -54,6 +54,25 @@ export function validateVocabNoteFields(fields: VocabNoteFields): {
   };
 }
 
+/** Reports which required study fields are missing on a saved vocab note (for legacy backfill). */
+export function getVocabCompleteness(
+  item: Pick<VocabItem, 'term' | 'translation' | 'context' | 'contextTranslation'>
+) {
+  const missingTerm = !item.term?.trim();
+  const missingTranslation = !item.translation?.trim();
+  const missingContext = !item.context?.trim();
+  const missingContextTranslation = !item.contextTranslation?.trim();
+
+  return {
+    missingTerm,
+    missingTranslation,
+    missingContext,
+    missingContextTranslation,
+    needsBackfill:
+      missingTerm || missingTranslation || missingContext || missingContextTranslation,
+  };
+}
+
 export interface DueQueueCounts {
   new: number;
   learning: number;

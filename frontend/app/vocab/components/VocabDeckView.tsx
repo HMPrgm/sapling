@@ -36,6 +36,7 @@ import {
   fetchVocabLibrary,
   formatDueBadge,
   formatTimestamp,
+  getVocabCompleteness,
   isVocabItemDue,
   reviewVocabCard,
   sortDueVocabItems,
@@ -76,6 +77,7 @@ export default function VocabDeckView() {
   const [levelFilter, setLevelFilter] = useState<string>('all');
   const [statusFilter, setStatusFilter] = useState<'all' | VocabStatus>('all');
   const [videoFilter, setVideoFilter] = useState<string>('all');
+  const [onlyIncomplete, setOnlyIncomplete] = useState(false);
 
   // Inline edit state
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -159,6 +161,7 @@ export default function VocabDeckView() {
       if (levelFilter !== 'all' && item.level.toUpperCase() !== levelFilter) return false;
       if (statusFilter !== 'all' && item.status !== statusFilter) return false;
       if (videoFilter !== 'all' && item.videoId !== videoFilter) return false;
+      if (onlyIncomplete && !getVocabCompleteness(item).needsBackfill) return false;
       if (query) {
         const haystack = [
           item.term,
@@ -174,9 +177,25 @@ export default function VocabDeckView() {
       }
       return true;
     });
-  }, [items, scope, searchQuery, dialectFilter, levelFilter, statusFilter, videoFilter]);
+  }, [
+    items,
+    scope,
+    searchQuery,
+    dialectFilter,
+    levelFilter,
+    statusFilter,
+    videoFilter,
+    onlyIncomplete,
+  ]);
 
   const deckCount = useMemo(() => items.filter((i) => i.inDeck).length, [items]);
+  const incompleteInScopeCount = useMemo(
+    () =>
+      items.filter(
+        (item) => (scope === 'deck' ? item.inDeck : true) && getVocabCompleteness(item).needsBackfill
+      ).length,
+    [items, scope]
+  );
   const learningCount = useMemo(
     () => items.filter((i) => i.status === 'learning').length,
     [items]
@@ -201,7 +220,8 @@ export default function VocabDeckView() {
     dialectFilter !== 'all' ||
     levelFilter !== 'all' ||
     statusFilter !== 'all' ||
-    videoFilter !== 'all';
+    videoFilter !== 'all' ||
+    onlyIncomplete;
 
   const resetFilters = () => {
     setSearchQuery('');
@@ -209,6 +229,7 @@ export default function VocabDeckView() {
     setLevelFilter('all');
     setStatusFilter('all');
     setVideoFilter('all');
+    setOnlyIncomplete(false);
   };
 
   const handlePatchItem = async (
@@ -422,29 +443,47 @@ export default function VocabDeckView() {
       {/* Scope Tabs + Search & Filters */}
       <section className="bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-800 rounded-2xl p-4 shadow-sm space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="inline-flex rounded-xl bg-gray-100 dark:bg-zinc-800 p-1">
-            <button
-              type="button"
-              onClick={() => setScope('deck')}
-              className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
-                scope === 'deck'
-                  ? 'bg-white dark:bg-zinc-900 text-gray-900 dark:text-white shadow-xs'
-                  : 'text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white'
-              }`}
-            >
-              Study Deck ({deckCount})
-            </button>
-            <button
-              type="button"
-              onClick={() => setScope('all')}
-              className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
-                scope === 'all'
-                  ? 'bg-white dark:bg-zinc-900 text-gray-900 dark:text-white shadow-xs'
-                  : 'text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white'
-              }`}
-            >
-              All Notes ({items.length})
-            </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex rounded-xl bg-gray-100 dark:bg-zinc-800 p-1">
+              <button
+                type="button"
+                onClick={() => setScope('deck')}
+                className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                  scope === 'deck'
+                    ? 'bg-white dark:bg-zinc-900 text-gray-900 dark:text-white shadow-xs'
+                    : 'text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white'
+                }`}
+              >
+                Study Deck ({deckCount})
+              </button>
+              <button
+                type="button"
+                onClick={() => setScope('all')}
+                className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                  scope === 'all'
+                    ? 'bg-white dark:bg-zinc-900 text-gray-900 dark:text-white shadow-xs'
+                    : 'text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white'
+                }`}
+              >
+                All Notes ({items.length})
+              </button>
+            </div>
+
+            {(incompleteInScopeCount > 0 || onlyIncomplete) && (
+              <button
+                type="button"
+                aria-pressed={onlyIncomplete}
+                onClick={() => setOnlyIncomplete((prev) => !prev)}
+                title="Show older cards missing a sentence or translation so you can upgrade them to Cloze cards"
+                className={`px-3 py-1.5 rounded-full border text-xs font-medium transition-colors cursor-pointer ${
+                  onlyIncomplete
+                    ? 'border-amber-500 bg-amber-500 text-white'
+                    : 'border-amber-200 dark:border-amber-800/60 bg-amber-50/70 dark:bg-amber-950/30 text-amber-800 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-900/40'
+                }`}
+              >
+                Missing sentence / details ({incompleteInScopeCount})
+              </button>
+            )}
           </div>
 
           {hasActiveFilters && (
@@ -577,7 +616,8 @@ export default function VocabDeckView() {
             const clozeParts = item.context
               ? splitClozeSentence(item.term, item.context)
               : null;
-            const hasContextSentence = Boolean(item.context?.trim());
+            const completeness = getVocabCompleteness(item);
+            const hasContextSentence = !completeness.missingContext;
             const dueBadge = formatDueBadge(item);
             const dueBadgeClass = !dueBadge.isDue
               ? 'bg-gray-100 dark:bg-zinc-800 text-gray-600 dark:text-gray-400'
@@ -590,7 +630,11 @@ export default function VocabDeckView() {
             return (
               <div
                 key={item.id}
-                className="bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-800 rounded-2xl p-4 shadow-xs"
+                className={`bg-white dark:bg-zinc-900 border rounded-2xl p-4 shadow-xs ${
+                  completeness.needsBackfill
+                    ? 'border-amber-200/90 dark:border-amber-900/60'
+                    : 'border-gray-200 dark:border-zinc-800'
+                }`}
               >
                 {editingId === item.id ? (
                   <VocabEditFields
@@ -622,22 +666,28 @@ export default function VocabDeckView() {
                             In Deck
                           </span>
                         )}
-                        {preferredCardMode === 'cloze' &&
-                          (hasContextSentence ? (
-                            <span
-                              title="Studies as an inline Cloze deletion card"
-                              className="text-[11px] font-medium px-2 py-0.5 rounded bg-sky-100/80 dark:bg-sky-900/30 text-sky-700 dark:text-sky-300"
-                            >
-                              Cloze
-                            </span>
-                          ) : (
-                            <span
-                              title="No saved sentence yet — falls back to Basic card during study"
-                              className="text-[11px] font-medium px-2 py-0.5 rounded bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 text-amber-700 dark:text-amber-300"
-                            >
-                              Basic fallback
-                            </span>
-                          ))}
+                        {preferredCardMode === 'cloze' && hasContextSentence && (
+                          <span
+                            title="Studies as an inline Cloze deletion card"
+                            className="text-[11px] font-medium px-2 py-0.5 rounded bg-sky-100/80 dark:bg-sky-900/30 text-sky-700 dark:text-sky-300"
+                          >
+                            Cloze
+                          </span>
+                        )}
+                        {completeness.needsBackfill && (
+                          <button
+                            type="button"
+                            onClick={() => setEditingId(item.id)}
+                            title="Click to complete missing sentence or translation fields"
+                            className="text-[11px] font-medium px-2 py-0.5 rounded bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 text-amber-800 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-900/50 transition-colors cursor-pointer"
+                          >
+                            {completeness.missingContext
+                              ? `Missing sentence${preferredCardMode === 'cloze' ? ' • Basic fallback' : ''}`
+                              : completeness.missingContextTranslation
+                                ? 'Missing sentence translation'
+                                : 'Missing word translation'}
+                          </button>
+                        )}
                       </div>
 
                       {item.translation && (

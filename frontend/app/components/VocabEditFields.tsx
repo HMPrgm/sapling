@@ -2,9 +2,11 @@
 
 import { useState } from 'react';
 import {
+  LookupResponse,
   VocabFieldErrors,
   VocabItem,
   VocabNoteFields,
+  lookupDutchWord,
   validateVocabNoteFields,
 } from '../lib/vocab';
 
@@ -29,9 +31,30 @@ export default function VocabEditFields({
   const [context, setContext] = useState(item.context || '');
   const [contextTranslation, setContextTranslation] = useState(item.contextTranslation || '');
   const [errors, setErrors] = useState<VocabFieldErrors>({});
+  const [isLookingUp, setIsLookingUp] = useState(false);
+  const [lookupHint, setLookupHint] = useState<LookupResponse | null>(null);
+  const [lookupErr, setLookupErr] = useState('');
 
   const clearError = (field: keyof VocabNoteFields) => {
     setErrors((prev) => (prev[field] ? { ...prev, [field]: undefined } : prev));
+  };
+
+  const handleBackfillLookup = async () => {
+    const trimmed = term.trim();
+    if (!trimmed) return;
+    setIsLookingUp(true);
+    setLookupErr('');
+    try {
+      const res = await lookupDutchWord(trimmed);
+      setLookupHint(res);
+      if (!res.found || res.entries.length === 0) {
+        setLookupErr('No Wiktionary entry found — please fill in manually.');
+      }
+    } catch {
+      setLookupErr('Wiktionary lookup unavailable.');
+    } finally {
+      setIsLookingUp(false);
+    }
   };
 
   const handleSave = async () => {
@@ -143,23 +166,77 @@ export default function VocabEditFields({
         )}
       </div>
 
-      <div className="flex justify-end gap-2">
-        <button
-          type="button"
-          onClick={onCancel}
-          className="px-3 py-1.5 text-xs rounded-lg border border-gray-300 dark:border-zinc-600 text-gray-700 dark:text-gray-300 cursor-pointer"
-        >
-          Cancel
-        </button>
-        <button
-          type="button"
-          disabled={isSaving}
-          onClick={() => void handleSave()}
-          className="px-3.5 py-1.5 text-xs rounded-lg bg-green-600 hover:bg-green-700 disabled:opacity-50 text-white font-semibold cursor-pointer"
-        >
-          {isSaving ? 'Saving...' : 'Save'}
-        </button>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          {(!translation.trim() || !context.trim() || !contextTranslation.trim()) &&
+            term.trim().length >= 2 && (
+              <button
+                type="button"
+                disabled={isLookingUp}
+                onClick={() => void handleBackfillLookup()}
+                className="text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline disabled:opacity-50 cursor-pointer"
+              >
+                {isLookingUp ? 'Looking up...' : 'Look up example on Wiktionary'}
+              </button>
+            )}
+        </div>
+        <div className="flex justify-end gap-2">
+          <button
+            type="button"
+            onClick={onCancel}
+            className="px-3 py-1.5 text-xs rounded-lg border border-gray-300 dark:border-zinc-600 text-gray-700 dark:text-gray-300 cursor-pointer"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            disabled={isSaving}
+            onClick={() => void handleSave()}
+            className="px-3.5 py-1.5 text-xs rounded-lg bg-green-600 hover:bg-green-700 disabled:opacity-50 text-white font-semibold cursor-pointer"
+          >
+            {isSaving ? 'Saving...' : 'Save'}
+          </button>
+        </div>
       </div>
+
+      {lookupErr && (
+        <p className="text-[11px] text-amber-700 dark:text-amber-300">{lookupErr}</p>
+      )}
+      {lookupHint?.found && lookupHint.entries[0] && (
+        <div className="rounded-lg border border-blue-200 dark:border-blue-900/50 bg-blue-50/70 dark:bg-blue-950/20 p-2 text-[11px] space-y-1">
+          {lookupHint.entries[0].definitions[0] && (
+            <button
+              type="button"
+              onClick={() => {
+                setTranslation(lookupHint.entries[0].definitions[0]);
+                clearError('translation');
+              }}
+              className="block text-left text-blue-700 dark:text-blue-300 hover:underline cursor-pointer"
+            >
+              + Use word translation: {lookupHint.entries[0].definitions[0]}
+            </button>
+          )}
+          {lookupHint.entries[0].examples?.[0] && (
+            <button
+              type="button"
+              onClick={() => {
+                setContext(lookupHint.entries[0].examples![0].example);
+                clearError('context');
+                if (lookupHint.entries[0].examples![0].translation) {
+                  setContextTranslation(lookupHint.entries[0].examples![0].translation);
+                  clearError('contextTranslation');
+                }
+              }}
+              className="block text-left text-blue-700 dark:text-blue-300 hover:underline cursor-pointer"
+            >
+              + Use example: &ldquo;{lookupHint.entries[0].examples[0].example}&rdquo;
+              {lookupHint.entries[0].examples[0].translation
+                ? ` — ${lookupHint.entries[0].examples[0].translation}`
+                : ''}
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
 }
