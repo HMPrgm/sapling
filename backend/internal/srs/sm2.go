@@ -28,6 +28,8 @@ const (
 	easyIntervalDays       = 4.0
 	hardIntervalMultiplier = 1.2
 	easyBonusMultiplier    = 1.3
+	// LearnAheadWindow keeps short intraday learning steps available immediately in the due queue, matching Anki's 20m default.
+	LearnAheadWindow = 20 * time.Minute
 )
 
 var (
@@ -73,7 +75,11 @@ func IsDue(item models.VocabItem, now time.Time) bool {
 	if item.DueAt == nil || item.DueAt.IsZero() {
 		return true
 	}
-	return !item.DueAt.After(now.UTC())
+	cutoff := now.UTC()
+	if item.CardState == models.CardStateLearning || item.CardState == models.CardStateRelearning {
+		cutoff = cutoff.Add(LearnAheadWindow)
+	}
+	return !item.DueAt.After(cutoff)
 }
 
 // DueQueueCounts summarizes how many cards are due across Anki's New, Learning, and Review queues.

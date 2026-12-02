@@ -10,7 +10,7 @@ import {
   ReviewStats,
   ReviewVocabResponse,
   VocabItem,
-  countQueueBuckets,
+  countSessionQueueBuckets,
   formatTimestamp,
 } from '../../lib/vocab';
 import {
@@ -177,20 +177,14 @@ export default function FlashcardSession({
   const [showFrontClue, setShowFrontClue] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState('');
-  const [reviewedCount, setReviewedCount] = useState(0);
-  const [ratingCounts, setRatingCounts] = useState<Record<ReviewRating, number>>({
-    again: 0,
-    hard: 0,
-    good: 0,
-    easy: 0,
-  });
+  const [studiedCardIds, setStudiedCardIds] = useState<string[]>([]);
   const [isComplete, setIsComplete] = useState(initialCards.length === 0);
 
   const currentCard = mode === 'due' ? queue[0] : queue[practiceIndex];
 
   const queueCounts = useMemo(() => {
     const slice = mode === 'due' ? queue : queue.slice(practiceIndex);
-    return countQueueBuckets(slice);
+    return countSessionQueueBuckets(slice);
   }, [mode, practiceIndex, queue]);
 
   const activeBucket = useMemo(() => {
@@ -240,30 +234,29 @@ export default function FlashcardSession({
           setStats(res.reviewStats);
         }
 
-        setReviewedCount((prev) => prev + 1);
-        setRatingCounts((prev) => ({ ...prev, [rating]: prev[rating] + 1 }));
+        setStudiedCardIds((prev) =>
+          prev.includes(currentCard.id) ? prev : [...prev, currentCard.id]
+        );
         setIsFlipped(false);
         setShowFrontClue(false);
 
         if (mode === 'due') {
-          setQueue((prev) => {
-            const rest = prev.slice(1);
-            const stillLearning =
-              updatedCard.cardState === 'learning' || updatedCard.cardState === 'relearning';
+          const rest = queue.slice(1);
+          const stillLearning =
+            updatedCard.cardState === 'learning' || updatedCard.cardState === 'relearning';
 
-            if (stillLearning) {
-              const next = [...rest];
-              const insertAt =
-                rating === 'again' ? Math.min(next.length, 3) : next.length;
-              next.splice(insertAt, 0, updatedCard);
-              return next;
-            }
-
+          if (stillLearning) {
+            const next = [...rest];
+            const insertAt =
+              rating === 'again' ? Math.min(next.length, 3) : next.length;
+            next.splice(insertAt, 0, updatedCard);
+            setQueue(next);
+          } else {
+            setQueue(rest);
             if (rest.length === 0) {
               setIsComplete(true);
             }
-            return rest;
-          });
+          }
         } else {
           setQueue((prev) =>
             prev.map((card, idx) => (idx === practiceIndex ? updatedCard : card))
@@ -280,7 +273,7 @@ export default function FlashcardSession({
         setIsSubmitting(false);
       }
     },
-    [currentCard, isSubmitting, mode, onReviewCard, practiceIndex, queue.length]
+    [currentCard, isSubmitting, mode, onReviewCard, practiceIndex, queue]
   );
 
   const handleShuffle = () => {
@@ -332,28 +325,14 @@ export default function FlashcardSession({
               {mode === 'due' ? 'Due Queue Clear' : 'Practice Complete'}
             </span>
             <h2 className="text-2xl font-bold text-gray-900 dark:text-white">
-              Congratulations! {reviewedCount}{' '}
-              {reviewedCount === 1 ? 'review' : 'reviews'} completed
+              Congratulations! {studiedCardIds.length}{' '}
+              {studiedCardIds.length === 1 ? 'card' : 'cards'} finished
             </h2>
             <p className="text-xs text-gray-500 dark:text-gray-400">
-              {stats
-                ? `Today: ${stats.todayReviews} reviews • ${stats.currentStreak}d streak`
-                : 'Cards have been scheduled with SM-2 intervals.'}
+              {stats && stats.currentStreak > 0
+                ? `${stats.currentStreak}d study streak • Scheduled with SM-2 intervals.`
+                : 'Cards scheduled with SM-2 intervals.'}
             </p>
-          </div>
-
-          <div className="grid grid-cols-4 gap-2 text-center">
-            {RATING_BUTTONS.map((btn) => (
-              <div
-                key={btn.rating}
-                className="rounded-xl border border-gray-200 dark:border-zinc-800 bg-gray-50/70 dark:bg-zinc-800/50 py-3 px-2"
-              >
-                <p className={`text-[11px] font-semibold ${btn.intervalClass}`}>{btn.label}</p>
-                <p className="text-lg font-bold text-gray-900 dark:text-white mt-0.5 tabular-nums">
-                  {ratingCounts[btn.rating]}
-                </p>
-              </div>
-            ))}
           </div>
 
           <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
@@ -362,6 +341,7 @@ export default function FlashcardSession({
                 type="button"
                 onClick={() => {
                   setPracticeIndex(0);
+                  setStudiedCardIds([]);
                   setIsFlipped(false);
                   setShowFrontClue(false);
                   setIsComplete(false);

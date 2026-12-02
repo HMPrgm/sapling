@@ -160,7 +160,8 @@ func TestEaseFactorFloorAndInvalidRating(t *testing.T) {
 
 func TestIsDue(t *testing.T) {
 	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
-	future := now.Add(1 * time.Hour)
+	futureHour := now.Add(1 * time.Hour)
+	futureTenMin := now.Add(10 * time.Minute)
 	past := now.Add(-1 * time.Minute)
 
 	if !IsDue(models.VocabItem{CardState: models.CardStateNew}, now) {
@@ -169,7 +170,16 @@ func TestIsDue(t *testing.T) {
 	if !IsDue(models.VocabItem{CardState: models.CardStateReview, DueAt: &past}, now) {
 		t.Fatal("expected past dueAt card to be due")
 	}
-	if IsDue(models.VocabItem{CardState: models.CardStateReview, DueAt: &future}, now) {
+	if IsDue(models.VocabItem{CardState: models.CardStateReview, DueAt: &futureTenMin}, now) {
+		t.Fatal("expected future review dueAt card not to be due")
+	}
+	if IsDue(models.VocabItem{CardState: models.CardStateReview, DueAt: &futureHour}, now) {
 		t.Fatal("expected future dueAt card not to be due")
+	}
+	if !IsDue(models.VocabItem{CardState: models.CardStateLearning, DueAt: &futureTenMin}, now) {
+		t.Fatal("expected intraday learning card within learn-ahead window to stay due")
+	}
+	if IsDue(models.VocabItem{CardState: models.CardStateLearning, DueAt: &futureHour}, now) {
+		t.Fatal("expected learning card past learn-ahead window not to be due")
 	}
 }

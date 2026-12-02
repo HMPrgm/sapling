@@ -292,21 +292,25 @@ export async function reviewVocabCard(
   return (await response.json()) as ReviewVocabResponse;
 }
 
+const LEARN_AHEAD_WINDOW_MS = 20 * 60 * 1000;
+
 export function isVocabItemDue(item: VocabItem, nowMs = Date.now()): boolean {
   const state = item.cardState || 'new';
   if (state === 'new') return true;
   if (!item.dueAt) return true;
   const dueMs = Date.parse(item.dueAt);
   if (Number.isNaN(dueMs)) return true;
-  return dueMs <= nowMs;
+  const cutoffMs =
+    state === 'learning' || state === 'relearning' ? nowMs + LEARN_AHEAD_WINDOW_MS : nowMs;
+  return dueMs <= cutoffMs;
 }
 
-export function countQueueBuckets(items: VocabItem[], nowMs = Date.now()): DueQueueCounts {
+function tallyQueueBuckets(items: VocabItem[], filterDue: boolean, nowMs: number): DueQueueCounts {
   let newCount = 0;
   let learningCount = 0;
   let reviewCount = 0;
   for (const item of items) {
-    if (!isVocabItemDue(item, nowMs)) continue;
+    if (filterDue && !isVocabItemDue(item, nowMs)) continue;
     const state = item.cardState || 'new';
     if (state === 'new') newCount += 1;
     else if (state === 'learning' || state === 'relearning') learningCount += 1;
@@ -318,6 +322,15 @@ export function countQueueBuckets(items: VocabItem[], nowMs = Date.now()): DueQu
     review: reviewCount,
     totalDue: newCount + learningCount + reviewCount,
   };
+}
+
+export function countQueueBuckets(items: VocabItem[], nowMs = Date.now()): DueQueueCounts {
+  return tallyQueueBuckets(items, true, nowMs);
+}
+
+/** Counts every card currently inside an active study session queue by SM-2 bucket. */
+export function countSessionQueueBuckets(items: VocabItem[]): DueQueueCounts {
+  return tallyQueueBuckets(items, false, 0);
 }
 
 export function sortDueVocabItems(items: VocabItem[]): VocabItem[] {
