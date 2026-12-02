@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import Link from 'next/link';
 import { useAuth } from '../../components/AuthProvider';
 import VideoBadges from '../../components/VideoBadges';
+import VocabEditFields from '../../components/VocabEditFields';
 import VocabExportMenu from '../../components/VocabExportMenu';
 import StudySettingsModal from '../../components/StudySettingsModal';
 import { splitClozeSentence } from '../../lib/vocabExport';
@@ -28,6 +29,7 @@ import {
   ReviewRating,
   ReviewStats,
   VocabItem,
+  VocabNoteFields,
   VocabStatus,
   countQueueBuckets,
   deleteVocabNote,
@@ -77,10 +79,6 @@ export default function VocabDeckView() {
 
   // Inline edit state
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [editTerm, setEditTerm] = useState('');
-  const [editTranslation, setEditTranslation] = useState('');
-  const [editContext, setEditContext] = useState('');
-  const [editContextTranslation, setEditContextTranslation] = useState('');
   const [isSavingEdit, setIsSavingEdit] = useState(false);
 
   // Flashcard session snapshot + SM-2 queue & persisted settings state
@@ -239,25 +237,10 @@ export default function VocabDeckView() {
     }
   };
 
-  const startEditing = (item: VocabItem) => {
-    setEditingId(item.id);
-    setEditTerm(item.term);
-    setEditTranslation(item.translation);
-    setEditContext(item.context || '');
-    setEditContextTranslation(item.contextTranslation || '');
-  };
-
-  const handleSaveEdit = async (item: VocabItem) => {
-    const trimmedTerm = editTerm.trim();
-    if (!trimmedTerm) return;
+  const handleSaveEdit = async (item: VocabItem, fields: VocabNoteFields) => {
     setIsSavingEdit(true);
     try {
-      await handlePatchItem(item, {
-        term: trimmedTerm,
-        translation: editTranslation.trim(),
-        context: editContext.trim(),
-        contextTranslation: editContextTranslation.trim(),
-      });
+      await handlePatchItem(item, fields);
       setEditingId(null);
     } finally {
       setIsSavingEdit(false);
@@ -610,58 +593,12 @@ export default function VocabDeckView() {
                 className="bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-800 rounded-2xl p-4 shadow-xs"
               >
                 {editingId === item.id ? (
-                  <div className="space-y-2.5">
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                      <input
-                        type="text"
-                        value={editTerm}
-                        onChange={(e) => setEditTerm(e.target.value)}
-                        aria-label="Edit term"
-                        className="px-3 py-2 text-sm rounded-xl border border-gray-300 dark:border-zinc-600 bg-gray-50 dark:bg-zinc-950 text-gray-900 dark:text-white"
-                      />
-                      <input
-                        type="text"
-                        value={editTranslation}
-                        onChange={(e) => setEditTranslation(e.target.value)}
-                        placeholder="Translation"
-                        aria-label="Edit translation"
-                        className="px-3 py-2 text-sm rounded-xl border border-gray-300 dark:border-zinc-600 bg-gray-50 dark:bg-zinc-950 text-gray-900 dark:text-white"
-                      />
-                    </div>
-                    <input
-                      type="text"
-                      value={editContext}
-                      onChange={(e) => setEditContext(e.target.value)}
-                      placeholder="Context sentence or note"
-                      aria-label="Edit context"
-                      className="w-full px-3 py-2 text-xs rounded-xl border border-gray-300 dark:border-zinc-600 bg-gray-50 dark:bg-zinc-950 text-gray-900 dark:text-white"
-                    />
-                    <input
-                      type="text"
-                      value={editContextTranslation}
-                      onChange={(e) => setEditContextTranslation(e.target.value)}
-                      placeholder="Sentence English translation (optional)"
-                      aria-label="Edit sentence translation"
-                      className="w-full px-3 py-2 text-xs rounded-xl border border-gray-300 dark:border-zinc-600 bg-gray-50 dark:bg-zinc-950 text-gray-900 dark:text-white"
-                    />
-                    <div className="flex justify-end gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setEditingId(null)}
-                        className="px-3 py-1.5 text-xs rounded-lg border border-gray-300 dark:border-zinc-600 text-gray-700 dark:text-gray-300 cursor-pointer"
-                      >
-                        Cancel
-                      </button>
-                      <button
-                        type="button"
-                        disabled={isSavingEdit || !editTerm.trim()}
-                        onClick={() => void handleSaveEdit(item)}
-                        className="px-3.5 py-1.5 text-xs rounded-lg bg-green-600 hover:bg-green-700 disabled:opacity-50 text-white font-semibold cursor-pointer"
-                      >
-                        {isSavingEdit ? 'Saving...' : 'Save'}
-                      </button>
-                    </div>
-                  </div>
+                  <VocabEditFields
+                    item={item}
+                    isSaving={isSavingEdit}
+                    onCancel={() => setEditingId(null)}
+                    onSave={(fields) => handleSaveEdit(item, fields)}
+                  />
                 ) : (
                   <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
                     <div className="min-w-0 space-y-1.5">
@@ -790,7 +727,7 @@ export default function VocabDeckView() {
 
                       <button
                         type="button"
-                        onClick={() => startEditing(item)}
+                        onClick={() => setEditingId(item.id)}
                         className="px-2 py-1 text-xs text-gray-500 hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-200 cursor-pointer"
                       >
                         Edit

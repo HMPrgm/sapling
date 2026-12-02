@@ -7,6 +7,53 @@ export type ReviewRating = 'again' | 'hard' | 'good' | 'easy';
 
 export type RatingPreviewMap = Record<ReviewRating, string>;
 
+export interface VocabNoteFields {
+  term: string;
+  translation: string;
+  context: string;
+  contextTranslation: string;
+}
+
+export type VocabFieldErrors = Partial<Record<keyof VocabNoteFields, string>>;
+
+/** Validates that Word, Word Translation, Sentence, and Sentence Translation are all non-empty. */
+export function validateVocabNoteFields(fields: VocabNoteFields): {
+  valid: boolean;
+  trimmed: VocabNoteFields;
+  errors: VocabFieldErrors;
+  summary: string;
+} {
+  const trimmed: VocabNoteFields = {
+    term: fields.term.trim(),
+    translation: fields.translation.trim(),
+    context: fields.context.trim(),
+    contextTranslation: fields.contextTranslation.trim(),
+  };
+
+  const errors: VocabFieldErrors = {};
+  if (!trimmed.term) errors.term = 'Word or phrase is required.';
+  if (!trimmed.translation) errors.translation = 'Word English translation is required.';
+  if (!trimmed.context) errors.context = 'Sentence is required for Cloze cards.';
+  if (!trimmed.contextTranslation) {
+    errors.contextTranslation = 'Sentence English translation is required.';
+  }
+
+  const errorList = Object.values(errors);
+  const summary =
+    errorList.length === 0
+      ? ''
+      : errorList.length === 1
+        ? errorList[0]!
+        : 'Please complete Word, Word Translation, Sentence, and Sentence Translation.';
+
+  return {
+    valid: errorList.length === 0,
+    trimmed,
+    errors,
+    summary,
+  };
+}
+
 export interface DueQueueCounts {
   new: number;
   learning: number;

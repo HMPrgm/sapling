@@ -3,9 +3,10 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import VideoBadges from '../../../components/VideoBadges';
+import VocabEditFields from '../../../components/VocabEditFields';
 import VocabExportMenu from '../../../components/VocabExportMenu';
 import { Video } from '../../../lib/videos';
-import { VocabItem, formatTimestamp } from '../../../lib/vocab';
+import { VocabItem, VocabNoteFields, formatTimestamp } from '../../../lib/vocab';
 
 interface VocabReviewModalProps {
   isOpen: boolean;
@@ -60,10 +61,6 @@ function VocabReviewDialogContent({
 
   const [selectedIds, setSelectedIds] = useState<Set<string>>(defaultSelected);
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [editTerm, setEditTerm] = useState('');
-  const [editTranslation, setEditTranslation] = useState('');
-  const [editContext, setEditContext] = useState('');
-  const [editContextTranslation, setEditContextTranslation] = useState('');
   const [isSavingEdit, setIsSavingEdit] = useState(false);
 
   const [isAddingToDeck, setIsAddingToDeck] = useState(false);
@@ -102,26 +99,11 @@ function VocabReviewDialogContent({
     }
   };
 
-  const startEdit = (note: VocabItem) => {
-    setEditingId(note.id);
-    setEditTerm(note.term);
-    setEditTranslation(note.translation);
-    setEditContext(note.context || '');
-    setEditContextTranslation(note.contextTranslation || '');
-  };
-
-  const handleSaveEdit = async (id: string) => {
-    const trimmed = editTerm.trim();
-    if (!trimmed) return;
+  const handleSaveEdit = async (id: string, fields: VocabNoteFields) => {
     setErrorMessage('');
     setIsSavingEdit(true);
     try {
-      await onUpdateNote(id, {
-        term: trimmed,
-        translation: editTranslation.trim(),
-        context: editContext.trim(),
-        contextTranslation: editContextTranslation.trim(),
-      });
+      await onUpdateNote(id, fields);
       setEditingId(null);
     } catch {
       setErrorMessage('Could not save changes to this word.');
@@ -216,56 +198,13 @@ function VocabReviewDialogContent({
                   className="rounded-xl border border-gray-200 dark:border-zinc-800 bg-gray-50/70 dark:bg-zinc-800/50 p-3.5"
                 >
                   {editingId === note.id ? (
-                    <div className="space-y-2">
-                      <input
-                        type="text"
-                        value={editTerm}
-                        onChange={(e) => setEditTerm(e.target.value)}
-                        aria-label="Edit term"
-                        className="w-full px-3 py-1.5 text-sm rounded-lg border border-gray-300 dark:border-zinc-600 bg-white dark:bg-zinc-900 text-gray-900 dark:text-white"
-                      />
-                      <input
-                        type="text"
-                        value={editTranslation}
-                        onChange={(e) => setEditTranslation(e.target.value)}
-                        placeholder="Translation"
-                        aria-label="Edit translation"
-                        className="w-full px-3 py-1.5 text-xs rounded-lg border border-gray-300 dark:border-zinc-600 bg-white dark:bg-zinc-900 text-gray-900 dark:text-white"
-                      />
-                      <input
-                        type="text"
-                        value={editContext}
-                        onChange={(e) => setEditContext(e.target.value)}
-                        placeholder="Sentence / context"
-                        aria-label="Edit context"
-                        className="w-full px-3 py-1.5 text-xs rounded-lg border border-gray-300 dark:border-zinc-600 bg-white dark:bg-zinc-900 text-gray-900 dark:text-white"
-                      />
-                      <input
-                        type="text"
-                        value={editContextTranslation}
-                        onChange={(e) => setEditContextTranslation(e.target.value)}
-                        placeholder="Sentence English translation"
-                        aria-label="Edit sentence translation"
-                        className="w-full px-3 py-1.5 text-xs rounded-lg border border-gray-300 dark:border-zinc-600 bg-white dark:bg-zinc-900 text-gray-900 dark:text-white"
-                      />
-                      <div className="flex justify-end gap-2">
-                        <button
-                          type="button"
-                          onClick={() => setEditingId(null)}
-                          className="px-3 py-1 text-xs rounded-lg border border-gray-300 dark:border-zinc-600 text-gray-700 dark:text-gray-300 cursor-pointer"
-                        >
-                          Cancel
-                        </button>
-                        <button
-                          type="button"
-                          disabled={isSavingEdit || !editTerm.trim()}
-                          onClick={() => void handleSaveEdit(note.id)}
-                          className="px-3 py-1 text-xs rounded-lg bg-green-600 hover:bg-green-700 disabled:opacity-50 text-white font-medium cursor-pointer"
-                        >
-                          {isSavingEdit ? 'Saving...' : 'Save'}
-                        </button>
-                      </div>
-                    </div>
+                    <VocabEditFields
+                      compact
+                      item={note}
+                      isSaving={isSavingEdit}
+                      onCancel={() => setEditingId(null)}
+                      onSave={(fields) => handleSaveEdit(note.id, fields)}
+                    />
                   ) : (
                     <div className="flex items-start gap-3">
                       <input
@@ -307,7 +246,7 @@ function VocabReviewDialogContent({
                       </div>
                       <button
                         type="button"
-                        onClick={() => startEdit(note)}
+                        onClick={() => setEditingId(note.id)}
                         className="text-xs text-gray-500 hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-200 cursor-pointer"
                       >
                         Edit
