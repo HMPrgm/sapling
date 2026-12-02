@@ -67,36 +67,10 @@ func ParseReviewRating(raw string) (ReviewRating, bool) {
 	}
 }
 
-// NextDayStartUTC returns midnight UTC of the calendar day following now.
-func NextDayStartUTC(now time.Time) time.Time {
-	if now.IsZero() {
-		now = time.Now().UTC()
-	} else {
-		now = now.UTC()
-	}
-	return now.Truncate(24 * time.Hour).Add(24 * time.Hour)
-}
-
-// IsBuried reports whether item is currently buried at now.
-func IsBuried(item models.VocabItem, now time.Time) bool {
-	if item.BuriedUntil == nil || item.BuriedUntil.IsZero() {
-		return false
-	}
-	if now.IsZero() {
-		now = time.Now().UTC()
-	} else {
-		now = now.UTC()
-	}
-	return item.BuriedUntil.After(now)
-}
-
-// ClassifyCardCategory resolves an item into one of Anki's seven learning/maturity categories.
-func ClassifyCardCategory(item models.VocabItem, now time.Time) string {
+// ClassifyCardCategory resolves an item into one of Anki's learning, maturity, or suspended categories.
+func ClassifyCardCategory(item models.VocabItem) string {
 	if item.Suspended {
 		return models.CardCategorySuspended
-	}
-	if IsBuried(item, now) {
-		return models.CardCategoryBuried
 	}
 
 	state := strings.ToLower(strings.TrimSpace(item.CardState))
@@ -117,7 +91,7 @@ func ClassifyCardCategory(item models.VocabItem, now time.Time) string {
 
 // IsDue reports whether item should appear in a due-card study queue at now.
 func IsDue(item models.VocabItem, now time.Time) bool {
-	if item.Suspended || IsBuried(item, now) {
+	if item.Suspended {
 		return false
 	}
 	if item.CardState == "" || item.CardState == models.CardStateNew {
@@ -133,7 +107,7 @@ func IsDue(item models.VocabItem, now time.Time) bool {
 	return !item.DueAt.After(cutoff)
 }
 
-// CategoryCounts breaks down a collection of cards across all seven Anki card categories.
+// CategoryCounts breaks down a collection of cards across Anki's six card categories.
 type CategoryCounts struct {
 	New        int `json:"new"`
 	Learning   int `json:"learning"`
@@ -141,15 +115,14 @@ type CategoryCounts struct {
 	Young      int `json:"young"`
 	Mature     int `json:"mature"`
 	Suspended  int `json:"suspended"`
-	Buried     int `json:"buried"`
 	Total      int `json:"total"`
 }
 
-// CountCategories tallies items across new, learning, relearning, young, mature, suspended, and buried.
-func CountCategories(items []models.VocabItem, now time.Time) CategoryCounts {
+// CountCategories tallies items across new, learning, relearning, young, mature, and suspended.
+func CountCategories(items []models.VocabItem) CategoryCounts {
 	var counts CategoryCounts
 	for _, item := range items {
-		switch ClassifyCardCategory(item, now) {
+		switch ClassifyCardCategory(item) {
 		case models.CardCategoryNew:
 			counts.New++
 		case models.CardCategoryLearning:
@@ -162,8 +135,6 @@ func CountCategories(items []models.VocabItem, now time.Time) CategoryCounts {
 			counts.Mature++
 		case models.CardCategorySuspended:
 			counts.Suspended++
-		case models.CardCategoryBuried:
-			counts.Buried++
 		}
 	}
 	counts.Total = len(items)
@@ -272,7 +243,6 @@ func ApplyReview(item models.VocabItem, rating ReviewRating, now time.Time) (Sch
 	dueAt := now.Add(delay)
 	item.LastReviewedAt = &reviewedAt
 	item.DueAt = &dueAt
-	item.BuriedUntil = nil
 	item.UpdatedAt = now
 
 	return ScheduleResult{

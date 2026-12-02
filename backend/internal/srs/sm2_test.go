@@ -185,48 +185,29 @@ func TestIsDue(t *testing.T) {
 	if IsDue(models.VocabItem{CardState: models.CardStateNew, Suspended: true}, now) {
 		t.Fatal("expected suspended card not to be due")
 	}
-	futureDay := now.Add(12 * time.Hour)
-	if IsDue(models.VocabItem{CardState: models.CardStateNew, BuriedUntil: &futureDay}, now) {
-		t.Fatal("expected buried card not to be due until buriedUntil passes")
-	}
-	if !IsDue(models.VocabItem{CardState: models.CardStateNew, BuriedUntil: &past}, now) {
-		t.Fatal("expected expired buried card to become due again")
-	}
 }
 
 func TestClassifyAndCountCategories(t *testing.T) {
-	now := time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC)
-	tomorrow := NextDayStartUTC(now)
-	past := now.Add(-1 * time.Hour)
-
-	if tomorrow.Hour() != 0 || tomorrow.Minute() != 0 || !tomorrow.After(now) {
-		t.Fatalf("unexpected NextDayStartUTC: %v", tomorrow)
-	}
-
 	items := []models.VocabItem{
 		{ID: "c-new", CardState: models.CardStateNew},
 		{ID: "c-learn", CardState: models.CardStateLearning},
 		{ID: "c-relearn", CardState: models.CardStateRelearning},
 		{ID: "c-young", CardState: models.CardStateReview, IntervalDays: 20},
 		{ID: "c-mature", CardState: models.CardStateReview, IntervalDays: 21},
-		{ID: "c-susp", CardState: models.CardStateReview, IntervalDays: 30, Suspended: true, BuriedUntil: &tomorrow},
-		{ID: "c-buried", CardState: models.CardStateReview, IntervalDays: 5, BuriedUntil: &tomorrow},
-		{ID: "c-unburied", CardState: models.CardStateReview, IntervalDays: 25, BuriedUntil: &past},
+		{ID: "c-susp", CardState: models.CardStateReview, IntervalDays: 30, Suspended: true},
 	}
 
 	gotCats := make(map[string]string, len(items))
 	for _, it := range items {
-		gotCats[it.ID] = ClassifyCardCategory(it, now)
+		gotCats[it.ID] = ClassifyCardCategory(it)
 	}
 	wantCats := map[string]string{
-		"c-new":      models.CardCategoryNew,
-		"c-learn":    models.CardCategoryLearning,
-		"c-relearn":  models.CardCategoryRelearning,
-		"c-young":    models.CardCategoryYoung,
-		"c-mature":   models.CardCategoryMature,
-		"c-susp":     models.CardCategorySuspended,
-		"c-buried":   models.CardCategoryBuried,
-		"c-unburied": models.CardCategoryMature,
+		"c-new":     models.CardCategoryNew,
+		"c-learn":   models.CardCategoryLearning,
+		"c-relearn": models.CardCategoryRelearning,
+		"c-young":   models.CardCategoryYoung,
+		"c-mature":  models.CardCategoryMature,
+		"c-susp":    models.CardCategorySuspended,
 	}
 	for id, want := range wantCats {
 		if gotCats[id] != want {
@@ -234,10 +215,10 @@ func TestClassifyAndCountCategories(t *testing.T) {
 		}
 	}
 
-	counts := CountCategories(items, now)
+	counts := CountCategories(items)
 	if counts.New != 1 || counts.Learning != 1 || counts.Relearning != 1 ||
-		counts.Young != 1 || counts.Mature != 2 || counts.Suspended != 1 ||
-		counts.Buried != 1 || counts.Total != len(items) {
+		counts.Young != 1 || counts.Mature != 1 || counts.Suspended != 1 ||
+		counts.Total != len(items) {
 		t.Fatalf("unexpected CategoryCounts: %+v", counts)
 	}
 }

@@ -25,7 +25,6 @@ const (
 	CardCategoryYoung      = "young"
 	CardCategoryMature     = "mature"
 	CardCategorySuspended  = "suspended"
-	CardCategoryBuried     = "buried"
 )
 
 // MatureIntervalDays is Anki's standard threshold separating Young (<21d) from Mature (>=21d) cards.
@@ -57,7 +56,7 @@ func IsValidCardState(state string) bool {
 	}
 }
 
-// IsValidCardCategory reports whether category is one of the seven Anki card categories.
+// IsValidCardCategory reports whether category is one of the six Anki card categories.
 func IsValidCardCategory(category string) bool {
 	switch category {
 	case CardCategoryNew,
@@ -65,8 +64,7 @@ func IsValidCardCategory(category string) bool {
 		CardCategoryRelearning,
 		CardCategoryYoung,
 		CardCategoryMature,
-		CardCategorySuspended,
-		CardCategoryBuried:
+		CardCategorySuspended:
 		return true
 	default:
 		return false
@@ -90,7 +88,6 @@ type VocabItem struct {
 	Status             string     `json:"status" firestore:"status"`
 	CardState          string     `json:"cardState" firestore:"cardState"`
 	Suspended          bool       `json:"suspended" firestore:"suspended"`
-	BuriedUntil        *time.Time `json:"buriedUntil,omitempty" firestore:"buriedUntil,omitempty"`
 	DueAt              *time.Time `json:"dueAt,omitempty" firestore:"dueAt,omitempty"`
 	IntervalDays       float64    `json:"intervalDays" firestore:"intervalDays"`
 	EaseFactor         float64    `json:"easeFactor" firestore:"easeFactor"`

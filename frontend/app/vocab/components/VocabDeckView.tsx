@@ -188,9 +188,8 @@ export default function VocabDeckView() {
   const practiceFilteredItems = useMemo(
     () =>
       filteredItems.filter((item) => {
-        if (categoryFilter === 'suspended' || categoryFilter === 'buried') return true;
-        const cat = classifyCardCategory(item);
-        return cat !== 'suspended' && cat !== 'buried';
+        if (categoryFilter === 'suspended') return true;
+        return classifyCardCategory(item) !== 'suspended';
       }),
     [categoryFilter, filteredItems]
   );
@@ -225,7 +224,6 @@ export default function VocabDeckView() {
       context?: string;
       contextTranslation?: string;
       suspended?: boolean;
-      buried?: boolean;
     }
   ) => {
     const updated = await updateVocabNote({
@@ -247,7 +245,6 @@ export default function VocabDeckView() {
       context?: string;
       contextTranslation?: string;
       suspended?: boolean;
-      buried?: boolean;
     }
   ) => {
     setError('');
@@ -346,9 +343,6 @@ export default function VocabDeckView() {
         onCardModeChange={handleCardModeChange}
         onClozeFrontHintChange={handleClozeFrontHintChange}
         onReviewCard={handleReviewCard}
-        onBuryCard={async (item) => {
-          await applyVocabPatch(item, { buried: true });
-        }}
         onSuspendCard={async (item) => {
           await applyVocabPatch(item, { suspended: true });
         }}
@@ -621,7 +615,6 @@ export default function VocabDeckView() {
             const category = classifyCardCategory(item);
             const categoryMeta = CARD_CATEGORY_META[category];
             const isSuspended = Boolean(item.suspended);
-            const isBuried = category === 'buried';
             const dueBadge = formatDueBadge(item);
             const dueBadgeClass = !dueBadge.isDue
               ? 'bg-gray-100 dark:bg-zinc-800 text-gray-600 dark:text-gray-400'
@@ -635,7 +628,7 @@ export default function VocabDeckView() {
               <div
                 key={item.id}
                 className={`bg-white dark:bg-zinc-900 border rounded-2xl p-4 shadow-xs transition-opacity ${
-                  isSuspended || isBuried ? 'opacity-75' : ''
+                  isSuspended ? 'opacity-75' : ''
                 } ${
                   completeness.needsBackfill
                     ? 'border-amber-200/90 dark:border-amber-900/60'
@@ -663,7 +656,7 @@ export default function VocabDeckView() {
                         >
                           {categoryMeta.label}
                         </span>
-                        {category !== 'new' && !isSuspended && !isBuried && (
+                        {category !== 'new' && !isSuspended && (
                           <span
                             title={
                               item.reps
@@ -752,19 +745,6 @@ export default function VocabDeckView() {
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2 flex-shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => void handlePatchItem(item, { buried: !isBuried })}
-                        title={isBuried ? 'Restore buried card to queue' : 'Skip until tomorrow'}
-                        className={`px-2 py-1 rounded-lg border text-[11px] font-medium transition-colors cursor-pointer ${
-                          isBuried
-                            ? 'border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 text-amber-800 dark:text-amber-300'
-                            : 'border-gray-200 dark:border-zinc-700 text-gray-600 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-zinc-800'
-                        }`}
-                      >
-                        {isBuried ? 'Unbury' : 'Bury'}
-                      </button>
-
                       <button
                         type="button"
                         onClick={() => void handlePatchItem(item, { suspended: !isSuspended })}

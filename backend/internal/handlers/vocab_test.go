@@ -714,7 +714,7 @@ func TestVocabCreateAndPatchValidationEnforcement(t *testing.T) {
 	}
 }
 
-func TestVocabCategoriesSuspendBuryAndFilter(t *testing.T) {
+func TestVocabCategoriesSuspendAndFilter(t *testing.T) {
 	mux, sessions, vocabStore := newVocabTestMux(t)
 	cookie := authCookieForUser(t, sessions, "user-cats")
 
@@ -742,7 +742,7 @@ func TestVocabCategoriesSuspendBuryAndFilter(t *testing.T) {
 		}
 	}
 
-	// Suspend cat-mature and bury cat-new via PATCH
+	// Suspend cat-mature via PATCH
 	suspReq := httptest.NewRequest(http.MethodPatch, "/api/vocab/cat-mature", strings.NewReader(`{"suspended":true}`))
 	suspReq.AddCookie(cookie)
 	suspRec := httptest.NewRecorder()
@@ -751,15 +751,7 @@ func TestVocabCategoriesSuspendBuryAndFilter(t *testing.T) {
 		t.Fatalf("expected 200 suspending card, got %d: %s", suspRec.Code, suspRec.Body.String())
 	}
 
-	buryReq := httptest.NewRequest(http.MethodPatch, "/api/vocab/cat-new", strings.NewReader(`{"buried":true}`))
-	buryReq.AddCookie(cookie)
-	buryRec := httptest.NewRecorder()
-	mux.ServeHTTP(buryRec, buryReq)
-	if buryRec.Code != http.StatusOK {
-		t.Fatalf("expected 200 burying card, got %d: %s", buryRec.Code, buryRec.Body.String())
-	}
-
-	// List all -> categoryCounts reports 1 young, 1 suspended, 1 buried
+	// List all -> categoryCounts reports 1 new, 1 young, 1 suspended
 	listReq := httptest.NewRequest(http.MethodGet, "/api/vocab", nil)
 	listReq.AddCookie(cookie)
 	listRec := httptest.NewRecorder()
@@ -774,7 +766,7 @@ func TestVocabCategoriesSuspendBuryAndFilter(t *testing.T) {
 	if err := json.NewDecoder(listRec.Body).Decode(&listResp); err != nil {
 		t.Fatalf("decode list: %v", err)
 	}
-	if listResp.CategoryCounts.Young != 1 || listResp.CategoryCounts.Suspended != 1 || listResp.CategoryCounts.Buried != 1 || listResp.CategoryCounts.Total != 3 {
+	if listResp.CategoryCounts.New != 1 || listResp.CategoryCounts.Young != 1 || listResp.CategoryCounts.Suspended != 1 || listResp.CategoryCounts.Total != 3 {
 		t.Fatalf("unexpected categoryCounts: %+v", listResp.CategoryCounts)
 	}
 
@@ -794,15 +786,15 @@ func TestVocabCategoriesSuspendBuryAndFilter(t *testing.T) {
 		t.Fatalf("expected only cat-mature for category=suspended, got %+v", catResp.Items)
 	}
 
-	badCatReq := httptest.NewRequest(http.MethodGet, "/api/vocab?category=archived", nil)
+	badCatReq := httptest.NewRequest(http.MethodGet, "/api/vocab?category=buried", nil)
 	badCatReq.AddCookie(cookie)
 	badCatRec := httptest.NewRecorder()
 	mux.ServeHTTP(badCatRec, badCatReq)
 	if badCatRec.Code != http.StatusBadRequest {
-		t.Fatalf("expected 400 for invalid category, got %d", badCatRec.Code)
+		t.Fatalf("expected 400 for removed/invalid category, got %d", badCatRec.Code)
 	}
 
-	// dueOnly excludes suspended and buried cards
+	// dueOnly excludes suspended cards
 	dueReq := httptest.NewRequest(http.MethodGet, "/api/vocab?dueOnly=true", nil)
 	dueReq.AddCookie(cookie)
 	dueRec := httptest.NewRecorder()
@@ -811,19 +803,11 @@ func TestVocabCategoriesSuspendBuryAndFilter(t *testing.T) {
 		Items []models.VocabItem `json:"items"`
 	}
 	_ = json.NewDecoder(dueRec.Body).Decode(&dueResp)
-	if len(dueResp.Items) != 1 || dueResp.Items[0].ID != "cat-young" {
-		t.Fatalf("expected only cat-young due, got %+v", dueResp.Items)
+	if len(dueResp.Items) != 2 {
+		t.Fatalf("expected 2 due cards excluding suspended, got %+v", dueResp.Items)
 	}
 
-	// Unbury cat-new and unsuspend cat-mature
-	unburyReq := httptest.NewRequest(http.MethodPatch, "/api/vocab/cat-new", strings.NewReader(`{"buried":false}`))
-	unburyReq.AddCookie(cookie)
-	unburyRec := httptest.NewRecorder()
-	mux.ServeHTTP(unburyRec, unburyReq)
-	if unburyRec.Code != http.StatusOK {
-		t.Fatalf("expected 200 unburying card, got %d", unburyRec.Code)
-	}
-
+	// Unsuspend cat-mature -> returns to mature category
 	unsuspReq := httptest.NewRequest(http.MethodPatch, "/api/vocab/cat-mature", strings.NewReader(`{"suspended":false}`))
 	unsuspReq.AddCookie(cookie)
 	unsuspRec := httptest.NewRecorder()

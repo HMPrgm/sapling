@@ -8,8 +8,7 @@ export type CardCategory =
   | 'relearning'
   | 'young'
   | 'mature'
-  | 'suspended'
-  | 'buried';
+  | 'suspended';
 export type CardMode = 'cloze' | 'basic';
 export type ReviewRating = 'again' | 'hard' | 'good' | 'easy';
 
@@ -22,7 +21,6 @@ export const ALL_CARD_CATEGORIES: CardCategory[] = [
   'young',
   'mature',
   'suspended',
-  'buried',
 ];
 
 export const CARD_CATEGORY_META: Record<
@@ -77,13 +75,6 @@ export const CARD_CATEGORY_META: Record<
     activeFilterClass: 'border-zinc-700 bg-zinc-700 text-white',
     barClass: 'bg-zinc-400 dark:bg-zinc-500',
   },
-  buried: {
-    label: 'Buried',
-    description: 'Skipped until tomorrow',
-    badgeClass: 'bg-amber-100 dark:bg-amber-900/40 text-amber-800 dark:text-amber-300',
-    activeFilterClass: 'border-amber-600 bg-amber-600 text-white',
-    barClass: 'bg-amber-500',
-  },
 };
 
 export interface CategoryCounts {
@@ -93,7 +84,6 @@ export interface CategoryCounts {
   young: number;
   mature: number;
   suspended: number;
-  buried: number;
   total: number;
 }
 
@@ -214,7 +204,6 @@ export interface VocabItem {
   status: VocabStatus;
   cardState?: CardState;
   suspended?: boolean;
-  buriedUntil?: string | null;
   dueAt?: string;
   intervalDays?: number;
   easeFactor?: number;
@@ -388,22 +377,9 @@ export async function reviewVocabCard(
 }
 
 const LEARN_AHEAD_WINDOW_MS = 20 * 60 * 1000;
-const ONE_DAY_MS = 24 * 60 * 60 * 1000;
 
-export function getNextDayStartIso(nowMs = Date.now()): string {
-  const dayStart = Math.floor(nowMs / ONE_DAY_MS) * ONE_DAY_MS;
-  return new Date(dayStart + ONE_DAY_MS).toISOString();
-}
-
-export function isVocabItemBuried(item: VocabItem, nowMs = Date.now()): boolean {
-  if (!item.buriedUntil) return false;
-  const buriedMs = Date.parse(item.buriedUntil);
-  return !Number.isNaN(buriedMs) && buriedMs > nowMs;
-}
-
-export function classifyCardCategory(item: VocabItem, nowMs = Date.now()): CardCategory {
+export function classifyCardCategory(item: VocabItem): CardCategory {
   if (item.suspended) return 'suspended';
-  if (isVocabItemBuried(item, nowMs)) return 'buried';
 
   const state = item.cardState || 'new';
   switch (state) {
@@ -418,7 +394,7 @@ export function classifyCardCategory(item: VocabItem, nowMs = Date.now()): CardC
   }
 }
 
-export function countCardCategories(items: VocabItem[], nowMs = Date.now()): CategoryCounts {
+export function countCardCategories(items: VocabItem[]): CategoryCounts {
   const counts: CategoryCounts = {
     new: 0,
     learning: 0,
@@ -426,17 +402,16 @@ export function countCardCategories(items: VocabItem[], nowMs = Date.now()): Cat
     young: 0,
     mature: 0,
     suspended: 0,
-    buried: 0,
     total: items.length,
   };
   for (const item of items) {
-    counts[classifyCardCategory(item, nowMs)] += 1;
+    counts[classifyCardCategory(item)] += 1;
   }
   return counts;
 }
 
 export function isVocabItemDue(item: VocabItem, nowMs = Date.now()): boolean {
-  if (item.suspended || isVocabItemBuried(item, nowMs)) return false;
+  if (item.suspended) return false;
   const state = item.cardState || 'new';
   if (state === 'new') return true;
   if (!item.dueAt) return true;
@@ -499,9 +474,6 @@ export function formatDueBadge(
 ): { label: string; isDue: boolean; bucket: 'new' | 'learning' | 'review' } {
   if (item.suspended) {
     return { label: 'Suspended', isDue: false, bucket: 'review' };
-  }
-  if (isVocabItemBuried(item, nowMs)) {
-    return { label: 'Buried until tomorrow', isDue: false, bucket: 'review' };
   }
   const state = item.cardState || 'new';
   if (state === 'new') {
@@ -608,8 +580,6 @@ export async function updateVocabNote(params: {
     inDeck?: boolean;
     status?: VocabStatus;
     suspended?: boolean;
-    buried?: boolean;
-    buriedUntil?: string | null;
   };
   currentNotes: VocabItem[];
 }): Promise<VocabItem> {
@@ -618,14 +588,6 @@ export async function updateVocabNote(params: {
     let updatedItem: VocabItem | null = null;
     const nextNotes = currentNotes.map((item) => {
       if (item.id !== id) return item;
-      const resolvedBuriedUntil =
-        patch.buriedUntil !== undefined
-          ? patch.buriedUntil
-          : patch.buried !== undefined
-            ? patch.buried
-              ? getNextDayStartIso()
-              : null
-            : item.buriedUntil;
       updatedItem = {
         ...item,
         ...patch,
@@ -636,7 +598,6 @@ export async function updateVocabNote(params: {
           patch.contextTranslation !== undefined
             ? patch.contextTranslation.trim()
             : item.contextTranslation,
-        buriedUntil: resolvedBuriedUntil,
         updatedAt: new Date().toISOString(),
       };
       return updatedItem;

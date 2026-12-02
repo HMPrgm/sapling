@@ -126,14 +126,13 @@ func TestMatchesVocabFilter(t *testing.T) {
 	}
 
 	now := time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC)
-	tomorrow := now.Add(14 * time.Hour)
 	matureItem := models.VocabItem{
 		ID: "v-mature", UserID: "u1", VideoID: "vid-nl",
 		CardState: models.CardStateReview, IntervalDays: 21,
 	}
-	buriedItem := models.VocabItem{
-		ID: "v-buried", UserID: "u1", VideoID: "vid-nl",
-		CardState: models.CardStateNew, BuriedUntil: &tomorrow,
+	suspendedItem := models.VocabItem{
+		ID: "v-susp", UserID: "u1", VideoID: "vid-nl",
+		CardState: models.CardStateNew, Suspended: true,
 	}
 	if !MatchesVocabFilter(matureItem, VocabFilter{Category: models.CardCategoryMature, Now: now}) {
 		t.Fatal("expected mature item to match category=mature")
@@ -141,11 +140,11 @@ func TestMatchesVocabFilter(t *testing.T) {
 	if MatchesVocabFilter(matureItem, VocabFilter{Category: models.CardCategoryYoung, Now: now}) {
 		t.Fatal("expected mature item not to match category=young")
 	}
-	if !MatchesVocabFilter(buriedItem, VocabFilter{Category: models.CardCategoryBuried, Now: now}) {
-		t.Fatal("expected buried item to match category=buried")
+	if !MatchesVocabFilter(suspendedItem, VocabFilter{Category: models.CardCategorySuspended, Now: now}) {
+		t.Fatal("expected suspended item to match category=suspended")
 	}
-	if MatchesVocabFilter(buriedItem, VocabFilter{DueOnly: true, Now: now}) {
-		t.Fatal("expected buried item not to match DueOnly=true")
+	if MatchesVocabFilter(suspendedItem, VocabFilter{DueOnly: true, Now: now}) {
+		t.Fatal("expected suspended item not to match DueOnly=true")
 	}
 }
 
