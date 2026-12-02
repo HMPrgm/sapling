@@ -48,13 +48,16 @@ type createVocabRequest struct {
 }
 
 type updateVocabRequest struct {
-	Term               *string `json:"term"`
-	Translation        *string `json:"translation"`
-	Context            *string `json:"context"`
-	ContextTranslation *string `json:"contextTranslation"`
-	TimestampSec       *int    `json:"timestampSec"`
-	InDeck             *bool   `json:"inDeck"`
-	Status             *string `json:"status"`
+	Term               *string    `json:"term"`
+	Translation        *string    `json:"translation"`
+	Context            *string    `json:"context"`
+	ContextTranslation *string    `json:"contextTranslation"`
+	TimestampSec       *int       `json:"timestampSec"`
+	InDeck             *bool      `json:"inDeck"`
+	Status             *string    `json:"status"`
+	Suspended          *bool      `json:"suspended"`
+	Buried             *bool      `json:"buried"`
+	BuriedUntil        *time.Time `json:"buriedUntil"`
 }
 
 type addToDeckRequest struct {
@@ -139,6 +142,14 @@ func parseVocabFilter(r *http.Request) (store.VocabFilter, error) {
 		filter.Status = rawStatus
 	}
 
+	if rawCategory := strings.ToLower(strings.TrimSpace(q.Get("category"))); rawCategory != "" {
+		if !models.IsValidCardCategory(rawCategory) {
+			return filter, errors.New("category must be one of new, learning, relearning, young, mature, suspended, buried")
+		}
+		filter.Category = rawCategory
+		filter.Now = time.Now().UTC()
+	}
+
 	if rawDueOnly := strings.TrimSpace(q.Get("dueOnly")); rawDueOnly != "" {
 		parsedDue, err := strconv.ParseBool(rawDueOnly)
 		if err != nil {
@@ -192,9 +203,11 @@ func (h *VocabHandler) ListVocab(w http.ResponseWriter, r *http.Request) {
 	}
 
 	queueCounts := srs.CountDueQueue(items, now)
+	categoryCounts := srs.CountCategories(items, now)
 	resp := map[string]any{
-		"items":       items,
-		"queueCounts": queueCounts,
+		"items":          items,
+		"queueCounts":    queueCounts,
+		"categoryCounts": categoryCounts,
 	}
 
 	if h.Stats != nil {
@@ -379,6 +392,25 @@ func (h *VocabHandler) UpdateVocab(w http.ResponseWriter, r *http.Request) {
 	if req.InDeck != nil {
 		existing.InDeck = *req.InDeck
 	}
+	now := time.Now().UTC()
+	if req.Suspended != nil {
+		existing.Suspended = *req.Suspended
+	}
+	if req.BuriedUntil != nil {
+		if req.BuriedUntil.IsZero() {
+			existing.BuriedUntil = nil
+		} else {
+			buriedAt := req.BuriedUntil.UTC()
+			existing.BuriedUntil = &buriedAt
+		}
+	} else if req.Buried != nil {
+		if *req.Buried {
+			nextDay := srs.NextDayStartUTC(now)
+			existing.BuriedUntil = &nextDay
+		} else {
+			existing.BuriedUntil = nil
+		}
+	}
 	if req.Status != nil {
 		nextStatus := strings.ToLower(strings.TrimSpace(*req.Status))
 		if !models.IsValidVocabStatus(nextStatus) {
@@ -386,7 +418,6 @@ func (h *VocabHandler) UpdateVocab(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		existing.Status = nextStatus
-		now := time.Now().UTC()
 		switch nextStatus {
 		case models.VocabStatusNew:
 			existing.CardState = models.CardStateNew
@@ -414,7 +445,7 @@ func (h *VocabHandler) UpdateVocab(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	existing.UpdatedAt = time.Now().UTC()
+	existing.UpdatedAt = now
 	store.NormalizeVocabItem(existing)
 
 	if err := h.Store.SaveVocab(r.Context(), *existing); err != nil {

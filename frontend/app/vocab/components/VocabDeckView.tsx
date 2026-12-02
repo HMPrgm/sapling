@@ -23,14 +23,19 @@ import FlashcardSession, {
   StudyMode,
 } from './FlashcardSession';
 import {
+  ALL_CARD_CATEGORIES,
+  CARD_CATEGORY_META,
+  CardCategory,
   CardMode,
+  CategoryCounts,
   DueQueueCounts,
   RatingPreviewMap,
   ReviewRating,
   ReviewStats,
   VocabItem,
   VocabNoteFields,
-  VocabStatus,
+  classifyCardCategory,
+  countCardCategories,
   countQueueBuckets,
   deleteVocabNote,
   fetchVocabLibrary,
@@ -45,24 +50,6 @@ import {
 
 const LEVEL_OPTIONS = ['A1', 'A2', 'B1', 'B2', 'C1', 'C2'];
 
-const STATUS_OPTIONS: { value: VocabStatus; label: string; activeClass: string }[] = [
-  {
-    value: 'new',
-    label: 'New',
-    activeClass: 'bg-zinc-800 text-white dark:bg-zinc-200 dark:text-zinc-900 border-zinc-800 dark:border-zinc-200',
-  },
-  {
-    value: 'learning',
-    label: 'Learning',
-    activeClass: 'bg-amber-500 text-white border-amber-500',
-  },
-  {
-    value: 'known',
-    label: 'Known',
-    activeClass: 'bg-green-600 text-white border-green-600',
-  },
-];
-
 export default function VocabDeckView() {
   const { user, isLoading: authLoading } = useAuth();
 
@@ -74,7 +61,7 @@ export default function VocabDeckView() {
   const [searchQuery, setSearchQuery] = useState('');
   const [dialectFilter, setDialectFilter] = useState<'all' | 'nl' | 'fl'>('all');
   const [levelFilter, setLevelFilter] = useState<string>('all');
-  const [statusFilter, setStatusFilter] = useState<'all' | VocabStatus>('all');
+  const [categoryFilter, setCategoryFilter] = useState<'all' | CardCategory>('all');
   const [videoFilter, setVideoFilter] = useState<string>('all');
   const [onlyIncomplete, setOnlyIncomplete] = useState(false);
 
@@ -157,7 +144,7 @@ export default function VocabDeckView() {
     return items.filter((item) => {
       if (dialectFilter !== 'all' && item.dialect.toLowerCase() !== dialectFilter) return false;
       if (levelFilter !== 'all' && item.level.toUpperCase() !== levelFilter) return false;
-      if (statusFilter !== 'all' && item.status !== statusFilter) return false;
+      if (categoryFilter !== 'all' && classifyCardCategory(item) !== categoryFilter) return false;
       if (videoFilter !== 'all' && item.videoId !== videoFilter) return false;
       if (onlyIncomplete && !getVocabCompleteness(item).needsBackfill) return false;
       if (query) {
@@ -180,20 +167,16 @@ export default function VocabDeckView() {
     searchQuery,
     dialectFilter,
     levelFilter,
-    statusFilter,
+    categoryFilter,
     videoFilter,
     onlyIncomplete,
   ]);
 
+  const categoryCounts: CategoryCounts = useMemo(() => countCardCategories(items), [items]);
   const incompleteCount = useMemo(
     () => items.filter((item) => getVocabCompleteness(item).needsBackfill).length,
     [items]
   );
-  const learningCount = useMemo(
-    () => items.filter((i) => i.status === 'learning').length,
-    [items]
-  );
-  const knownCount = useMemo(() => items.filter((i) => i.status === 'known').length, [items]);
   const rawDueFilteredItems = useMemo(
     () => sortDueVocabItems(filteredItems.filter((item) => isVocabItemDue(item))),
     [filteredItems]
@@ -201,6 +184,15 @@ export default function VocabDeckView() {
   const dueFilteredItems = useMemo(
     () => applyDailyDueLimits(rawDueFilteredItems, reviewStats, userSettings),
     [rawDueFilteredItems, reviewStats, userSettings]
+  );
+  const practiceFilteredItems = useMemo(
+    () =>
+      filteredItems.filter((item) => {
+        if (categoryFilter === 'suspended' || categoryFilter === 'buried') return true;
+        const cat = classifyCardCategory(item);
+        return cat !== 'suspended' && cat !== 'buried';
+      }),
+    [categoryFilter, filteredItems]
   );
   const dueQueueCounts: DueQueueCounts = useMemo(
     () => countQueueBuckets(dueFilteredItems),
@@ -212,7 +204,7 @@ export default function VocabDeckView() {
     searchQuery.trim() !== '' ||
     dialectFilter !== 'all' ||
     levelFilter !== 'all' ||
-    statusFilter !== 'all' ||
+    categoryFilter !== 'all' ||
     videoFilter !== 'all' ||
     onlyIncomplete;
 
@@ -220,9 +212,31 @@ export default function VocabDeckView() {
     setSearchQuery('');
     setDialectFilter('all');
     setLevelFilter('all');
-    setStatusFilter('all');
+    setCategoryFilter('all');
     setVideoFilter('all');
     setOnlyIncomplete(false);
+  };
+
+  const applyVocabPatch = async (
+    item: VocabItem,
+    patch: {
+      term?: string;
+      translation?: string;
+      context?: string;
+      contextTranslation?: string;
+      suspended?: boolean;
+      buried?: boolean;
+    }
+  ) => {
+    const updated = await updateVocabNote({
+      isAuthenticated: true,
+      videoId: item.videoId,
+      id: item.id,
+      patch,
+      currentNotes: items,
+    });
+    setItems((prev) => prev.map((entry) => (entry.id === item.id ? updated : entry)));
+    return updated;
   };
 
   const handlePatchItem = async (
@@ -232,20 +246,13 @@ export default function VocabDeckView() {
       translation?: string;
       context?: string;
       contextTranslation?: string;
-      inDeck?: boolean;
-      status?: VocabStatus;
+      suspended?: boolean;
+      buried?: boolean;
     }
   ) => {
     setError('');
     try {
-      const updated = await updateVocabNote({
-        isAuthenticated: true,
-        videoId: item.videoId,
-        id: item.id,
-        patch,
-        currentNotes: items,
-      });
-      setItems((prev) => prev.map((entry) => (entry.id === item.id ? updated : entry)));
+      await applyVocabPatch(item, patch);
     } catch {
       setError('Could not update vocabulary entry.');
     }
@@ -339,6 +346,12 @@ export default function VocabDeckView() {
         onCardModeChange={handleCardModeChange}
         onClozeFrontHintChange={handleClozeFrontHintChange}
         onReviewCard={handleReviewCard}
+        onBuryCard={async (item) => {
+          await applyVocabPatch(item, { buried: true });
+        }}
+        onSuspendCard={async (item) => {
+          await applyVocabPatch(item, { suspended: true });
+        }}
         onExit={() => {
           setStudySession(null);
           void fetchVocabLibrary({ includePreviews: true })
@@ -375,8 +388,8 @@ export default function VocabDeckView() {
               {dueQueueCounts.review} to review
             </span>
             <span className="hidden md:inline text-gray-400 dark:text-zinc-600">•</span>
-            <span className="hidden md:inline text-gray-500 dark:text-gray-400">
-              {learningCount} learning / {knownCount} known
+            <span className="hidden md:inline text-gray-500 dark:text-gray-400 tabular-nums">
+              {categoryCounts.young} young / {categoryCounts.mature} mature
             </span>
             {reviewStats && reviewStats.totalReviews > 0 && (
               <span className="px-2.5 py-1 rounded-full bg-amber-100/70 dark:bg-amber-900/30 text-amber-800 dark:text-amber-300 font-medium tabular-nums">
@@ -408,11 +421,11 @@ export default function VocabDeckView() {
           </button>
           <button
             type="button"
-            disabled={filteredItems.length === 0}
-            onClick={() => setStudySession({ cards: filteredItems, mode: 'practice' })}
+            disabled={practiceFilteredItems.length === 0}
+            onClick={() => setStudySession({ cards: practiceFilteredItems, mode: 'practice' })}
             className="px-3.5 py-2 rounded-full border border-gray-300 dark:border-zinc-600 hover:bg-gray-50 dark:hover:bg-zinc-800 disabled:opacity-50 text-gray-700 dark:text-gray-200 text-xs font-medium transition-colors cursor-pointer"
           >
-            Practice All ({filteredItems.length})
+            Practice All ({practiceFilteredItems.length})
           </button>
           <VocabExportMenu
             items={filteredItems}
@@ -433,8 +446,49 @@ export default function VocabDeckView() {
         </div>
       </section>
 
-      {/* Search & Filters */}
+      {/* Category Breakdown + Search & Filters */}
       <section className="bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-800 rounded-2xl p-4 shadow-sm space-y-4">
+        <div
+          role="group"
+          aria-label="Filter by Anki category"
+          className="flex flex-wrap items-center gap-2"
+        >
+          <button
+            type="button"
+            aria-pressed={categoryFilter === 'all'}
+            onClick={() => setCategoryFilter('all')}
+            className={`px-3 py-1 rounded-full border text-xs font-semibold transition-colors cursor-pointer tabular-nums ${
+              categoryFilter === 'all'
+                ? 'border-gray-900 bg-gray-900 text-white dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-900'
+                : 'border-gray-200 dark:border-zinc-700 bg-gray-50 dark:bg-zinc-800/60 text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-zinc-800'
+            }`}
+          >
+            All ({categoryCounts.total})
+          </button>
+          {ALL_CARD_CATEGORIES.map((category) => {
+            const meta = CARD_CATEGORY_META[category];
+            const active = categoryFilter === category;
+            return (
+              <button
+                key={category}
+                type="button"
+                aria-pressed={active}
+                title={meta.description}
+                onClick={() =>
+                  setCategoryFilter((prev) => (prev === category ? 'all' : category))
+                }
+                className={`px-3 py-1 rounded-full border text-xs font-medium transition-colors cursor-pointer tabular-nums ${
+                  active
+                    ? meta.activeFilterClass
+                    : 'border-gray-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-zinc-800'
+                }`}
+              >
+                {meta.label} ({categoryCounts[category]})
+              </button>
+            );
+          })}
+        </div>
+
         {(incompleteCount > 0 || onlyIncomplete || hasActiveFilters) && (
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
@@ -467,7 +521,7 @@ export default function VocabDeckView() {
           </div>
         )}
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
           <input
             type="text"
             value={searchQuery}
@@ -500,18 +554,6 @@ export default function VocabDeckView() {
                 {lvl}
               </option>
             ))}
-          </select>
-
-          <select
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value as 'all' | VocabStatus)}
-            aria-label="Filter by study status"
-            className="px-3 py-2 text-xs rounded-xl border border-gray-300 dark:border-zinc-700 bg-gray-50 dark:bg-zinc-950 text-gray-900 dark:text-white"
-          >
-            <option value="all">All statuses</option>
-            <option value="new">New</option>
-            <option value="learning">Learning</option>
-            <option value="known">Known</option>
           </select>
 
           <select
@@ -576,6 +618,10 @@ export default function VocabDeckView() {
               : null;
             const completeness = getVocabCompleteness(item);
             const hasContextSentence = !completeness.missingContext;
+            const category = classifyCardCategory(item);
+            const categoryMeta = CARD_CATEGORY_META[category];
+            const isSuspended = Boolean(item.suspended);
+            const isBuried = category === 'buried';
             const dueBadge = formatDueBadge(item);
             const dueBadgeClass = !dueBadge.isDue
               ? 'bg-gray-100 dark:bg-zinc-800 text-gray-600 dark:text-gray-400'
@@ -588,7 +634,9 @@ export default function VocabDeckView() {
             return (
               <div
                 key={item.id}
-                className={`bg-white dark:bg-zinc-900 border rounded-2xl p-4 shadow-xs ${
+                className={`bg-white dark:bg-zinc-900 border rounded-2xl p-4 shadow-xs transition-opacity ${
+                  isSuspended || isBuried ? 'opacity-75' : ''
+                } ${
                   completeness.needsBackfill
                     ? 'border-amber-200/90 dark:border-amber-900/60'
                     : 'border-gray-200 dark:border-zinc-800'
@@ -610,15 +658,23 @@ export default function VocabDeckView() {
                         </span>
                         <VideoBadges level={item.level} dialect={item.dialect} size="sm" />
                         <span
-                          title={
-                            item.reps
-                              ? `${item.reps} reps • ease ${(item.easeFactor ?? 2.5).toFixed(2)}`
-                              : 'Not reviewed yet'
-                          }
-                          className={`text-[11px] font-medium px-2 py-0.5 rounded ${dueBadgeClass}`}
+                          title={categoryMeta.description}
+                          className={`text-[11px] font-semibold px-2 py-0.5 rounded ${categoryMeta.badgeClass}`}
                         >
-                          {dueBadge.label}
+                          {categoryMeta.label}
                         </span>
+                        {category !== 'new' && !isSuspended && !isBuried && (
+                          <span
+                            title={
+                              item.reps
+                                ? `${item.reps} reps • ease ${(item.easeFactor ?? 2.5).toFixed(2)}`
+                                : 'Not reviewed yet'
+                            }
+                            className={`text-[11px] font-medium px-2 py-0.5 rounded ${dueBadgeClass}`}
+                          >
+                            {dueBadge.label}
+                          </span>
+                        )}
                         {preferredCardMode === 'cloze' && hasContextSentence && (
                           <span
                             title="Studies as an inline Cloze deletion card"
@@ -696,25 +752,31 @@ export default function VocabDeckView() {
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2 flex-shrink-0">
-                      <div className="inline-flex rounded-lg border border-gray-200 dark:border-zinc-700 overflow-hidden">
-                        {STATUS_OPTIONS.map((opt) => {
-                          const active = item.status === opt.value;
-                          return (
-                            <button
-                              key={opt.value}
-                              type="button"
-                              onClick={() => void handlePatchItem(item, { status: opt.value })}
-                              className={`px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer ${
-                                active
-                                  ? opt.activeClass
-                                  : 'bg-white dark:bg-zinc-900 text-gray-600 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-zinc-800'
-                              }`}
-                            >
-                              {opt.label}
-                            </button>
-                          );
-                        })}
-                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void handlePatchItem(item, { buried: !isBuried })}
+                        title={isBuried ? 'Restore buried card to queue' : 'Skip until tomorrow'}
+                        className={`px-2 py-1 rounded-lg border text-[11px] font-medium transition-colors cursor-pointer ${
+                          isBuried
+                            ? 'border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 text-amber-800 dark:text-amber-300'
+                            : 'border-gray-200 dark:border-zinc-700 text-gray-600 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-zinc-800'
+                        }`}
+                      >
+                        {isBuried ? 'Unbury' : 'Bury'}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => void handlePatchItem(item, { suspended: !isSuspended })}
+                        title={isSuspended ? 'Resume card in queue' : 'Pause card until manually resumed'}
+                        className={`px-2 py-1 rounded-lg border text-[11px] font-medium transition-colors cursor-pointer ${
+                          isSuspended
+                            ? 'border-zinc-400 dark:border-zinc-600 bg-zinc-100 dark:bg-zinc-800 text-zinc-800 dark:text-zinc-200'
+                            : 'border-gray-200 dark:border-zinc-700 text-gray-600 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-zinc-800'
+                        }`}
+                      >
+                        {isSuspended ? 'Unsuspend' : 'Suspend'}
+                      </button>
 
                       <button
                         type="button"

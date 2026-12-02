@@ -4,12 +4,14 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import VideoBadges from '../../components/VideoBadges';
 import {
+  CARD_CATEGORY_META,
   CardMode,
   RatingPreviewMap,
   ReviewRating,
   ReviewStats,
   ReviewVocabResponse,
   VocabItem,
+  classifyCardCategory,
   countSessionQueueBuckets,
   formatTimestamp,
 } from '../../lib/vocab';
@@ -96,6 +98,8 @@ interface FlashcardSessionProps {
   onCardModeChange?: (mode: CardMode) => void;
   onClozeFrontHintChange?: (hint: ClozeFrontHint) => void;
   onReviewCard: (item: VocabItem, rating: ReviewRating) => Promise<ReviewVocabResponse>;
+  onBuryCard?: (item: VocabItem) => Promise<void>;
+  onSuspendCard?: (item: VocabItem) => Promise<void>;
   onExit: () => void;
 }
 
@@ -165,6 +169,8 @@ export default function FlashcardSession({
   onCardModeChange,
   onClozeFrontHintChange,
   onReviewCard,
+  onBuryCard,
+  onSuspendCard,
   onExit,
 }: FlashcardSessionProps) {
   const [queue, setQueue] = useState<VocabItem[]>(initialCards);
@@ -193,6 +199,11 @@ export default function FlashcardSession({
     if (state === 'review') return 'review';
     return 'new';
   }, [currentCard]);
+
+  const currentCategory = useMemo(
+    () => (currentCard ? classifyCardCategory(currentCard) : 'new'),
+    [currentCard]
+  );
 
   const currentPreviews = currentCard ? previewsById[currentCard.id] : undefined;
 
@@ -276,6 +287,39 @@ export default function FlashcardSession({
     [currentCard, isSubmitting, mode, onReviewCard, practiceIndex, queue]
   );
 
+  const handleHoldCard = useCallback(
+    async (action: 'bury' | 'suspend') => {
+      if (!currentCard || isSubmitting) return;
+      const handler = action === 'bury' ? onBuryCard : onSuspendCard;
+      if (!handler) return;
+
+      setError('');
+      setIsSubmitting(true);
+      try {
+        await handler(currentCard);
+        const activeIdx = mode === 'due' ? 0 : practiceIndex;
+        const nextQueue = queue.filter((_, idx) => idx !== activeIdx);
+        setQueue(nextQueue);
+        setIsFlipped(false);
+        setShowFrontClue(false);
+        if (nextQueue.length === 0) {
+          setIsComplete(true);
+        } else if (mode === 'practice' && practiceIndex >= nextQueue.length) {
+          setPracticeIndex(nextQueue.length - 1);
+        }
+      } catch {
+        setError(
+          action === 'bury'
+            ? 'Could not bury this card. Please try again.'
+            : 'Could not suspend this card. Please try again.'
+        );
+      } finally {
+        setIsSubmitting(false);
+      }
+    },
+    [currentCard, isSubmitting, mode, onBuryCard, onSuspendCard, practiceIndex, queue]
+  );
+
   const handleShuffle = () => {
     setQueue((prev) => shuffleCards(prev));
     setPracticeIndex(0);
@@ -288,6 +332,7 @@ export default function FlashcardSession({
     if (isComplete || !currentCard) return;
 
     const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
       const target = event.target as HTMLElement | null;
       if (
         target &&
@@ -304,6 +349,12 @@ export default function FlashcardSession({
         if (!isFlipped) {
           setIsFlipped(true);
         }
+      } else if ((event.key === 'b' || event.key === 'B') && onBuryCard) {
+        event.preventDefault();
+        void handleHoldCard('bury');
+      } else if ((event.key === 's' || event.key === 'S') && onSuspendCard) {
+        event.preventDefault();
+        void handleHoldCard('suspend');
       } else if (isFlipped) {
         if (event.key === '1') void handleRate('again');
         else if (event.key === '2') void handleRate('hard');
@@ -314,7 +365,7 @@ export default function FlashcardSession({
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [currentCard, handleRate, isComplete, isFlipped]);
+  }, [currentCard, handleHoldCard, handleRate, isComplete, isFlipped, onBuryCard, onSuspendCard]);
 
   if (isComplete || !currentCard) {
     return (
@@ -469,6 +520,12 @@ export default function FlashcardSession({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2">
               <VideoBadges level={currentCard.level} dialect={currentCard.dialect} size="sm" />
+              <span
+                title={CARD_CATEGORY_META[currentCategory].description}
+                className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${CARD_CATEGORY_META[currentCategory].badgeClass}`}
+              >
+                {CARD_CATEGORY_META[currentCategory].label}
+              </span>
               {isAutoBasicFallback && (
                 <span
                   title="No saved sentence yet — automatically shown as a Basic card"
@@ -675,16 +732,47 @@ export default function FlashcardSession({
             )}
           </div>
 
-          <div className="flex items-center justify-between text-[11px] text-gray-400 dark:text-gray-500">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-gray-400 dark:text-gray-500">
             <span>{isFlipped ? 'Rate recall below' : 'Press Space to show answer'}</span>
-            {currentCard.reps ? (
-              <span className="tabular-nums">
-                {currentCard.reps} {currentCard.reps === 1 ? 'rep' : 'reps'}
-                {currentCard.lapses ? ` • ${currentCard.lapses} lapses` : ''}
-              </span>
-            ) : (
-              <span>New card</span>
-            )}
+            <div className="flex items-center gap-3">
+              {(onBuryCard || onSuspendCard) && (
+                <div
+                  className="inline-flex items-center gap-1.5"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  {onBuryCard && (
+                    <button
+                      type="button"
+                      disabled={isSubmitting}
+                      onClick={() => void handleHoldCard('bury')}
+                      title="Skip until tomorrow [B]"
+                      className="px-2 py-0.5 rounded-md border border-gray-200 dark:border-zinc-700 text-[10px] font-medium text-gray-600 dark:text-gray-300 hover:bg-amber-50 dark:hover:bg-amber-950/30 hover:text-amber-700 dark:hover:text-amber-300 disabled:opacity-50 cursor-pointer"
+                    >
+                      Bury [B]
+                    </button>
+                  )}
+                  {onSuspendCard && (
+                    <button
+                      type="button"
+                      disabled={isSubmitting}
+                      onClick={() => void handleHoldCard('suspend')}
+                      title="Pause card until manually resumed [S]"
+                      className="px-2 py-0.5 rounded-md border border-gray-200 dark:border-zinc-700 text-[10px] font-medium text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-zinc-800 hover:text-gray-900 dark:hover:text-white disabled:opacity-50 cursor-pointer"
+                    >
+                      Suspend [S]
+                    </button>
+                  )}
+                </div>
+              )}
+              {currentCard.reps ? (
+                <span className="tabular-nums">
+                  {currentCard.reps} {currentCard.reps === 1 ? 'rep' : 'reps'}
+                  {currentCard.lapses ? ` • ${currentCard.lapses} lapses` : ''}
+                </span>
+              ) : (
+                <span>New card</span>
+              )}
+            </div>
           </div>
         </div>
       </main>

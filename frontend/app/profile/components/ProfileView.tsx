@@ -5,7 +5,13 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '../../components/AuthProvider';
 import UserAvatar from '../../components/UserAvatar';
-import { VocabItem, fetchUserVocab } from '../../lib/vocab';
+import {
+  ALL_CARD_CATEGORIES,
+  CARD_CATEGORY_META,
+  VocabItem,
+  countCardCategories,
+  fetchUserVocab,
+} from '../../lib/vocab';
 
 interface StatCard {
   label: string;
@@ -104,6 +110,7 @@ export default function ProfileView() {
 
   const memberSince = formatMemberSince(user.createdAt);
   const totalVocabCount = vocabItems.length;
+  const categoryCounts = countCardCategories(vocabItems);
   const learnedCount = vocabItems.filter((item) => item.status === 'known').length;
 
   const progressStats: StatCard[] = [
@@ -238,6 +245,66 @@ export default function ProfileView() {
               <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">{stat.description}</p>
             </div>
           ))}
+        </div>
+      </section>
+
+      {/* Card Maturity Breakdown */}
+      <section aria-labelledby="maturity-heading">
+        <div className="flex items-baseline justify-between mb-4">
+          <h2 id="maturity-heading" className="text-lg font-semibold text-gray-900 dark:text-white">
+            Vocab Maturity Breakdown
+          </h2>
+          <Link
+            href="/vocab"
+            className="text-xs font-medium text-green-600 dark:text-green-400 hover:underline"
+          >
+            Manage in Vocab →
+          </Link>
+        </div>
+
+        <div className="bg-white dark:bg-zinc-800/80 border border-gray-200 dark:border-zinc-700 rounded-xl p-5 shadow-sm space-y-4">
+          {categoryCounts.total > 0 && (
+            <div
+              className="w-full h-2.5 rounded-full bg-gray-100 dark:bg-zinc-700 overflow-hidden flex"
+              aria-label="Card maturity distribution bar"
+            >
+              {ALL_CARD_CATEGORIES.map((category) => {
+                const count = categoryCounts[category];
+                if (count <= 0) return null;
+                const widthPct = (count / categoryCounts.total) * 100;
+                return (
+                  <div
+                    key={category}
+                    title={`${CARD_CATEGORY_META[category].label}: ${count}`}
+                    className={`h-full ${CARD_CATEGORY_META[category].barClass}`}
+                    style={{ width: `${widthPct}%` }}
+                  />
+                );
+              })}
+            </div>
+          )}
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3">
+            {ALL_CARD_CATEGORIES.map((category) => {
+              const meta = CARD_CATEGORY_META[category];
+              return (
+                <div
+                  key={category}
+                  title={meta.description}
+                  className="rounded-lg border border-gray-100 dark:border-zinc-700/80 bg-gray-50/70 dark:bg-zinc-900/50 p-3"
+                >
+                  <span
+                    className={`inline-block text-[10px] font-semibold px-2 py-0.5 rounded-full ${meta.badgeClass}`}
+                  >
+                    {meta.label}
+                  </span>
+                  <p className="text-xl font-bold text-gray-900 dark:text-white mt-2 tabular-nums">
+                    {categoryCounts[category]}
+                  </p>
+                </div>
+              );
+            })}
+          </div>
         </div>
       </section>
 

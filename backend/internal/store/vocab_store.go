@@ -26,12 +26,13 @@ var (
 
 // VocabFilter specifies optional criteria for listing a user's vocabulary items.
 type VocabFilter struct {
-	VideoID string
-	InDeck  *bool
-	Dialect string
-	Status  string
-	DueOnly bool
-	Now     time.Time
+	VideoID  string
+	InDeck   *bool
+	Dialect  string
+	Status   string
+	Category string
+	DueOnly  bool
+	Now      time.Time
 }
 
 // VocabStore defines persistence operations for user vocabulary notes and study deck items.
@@ -114,6 +115,9 @@ func NormalizeVocabItem(item *models.VocabItem) {
 	if item.StepIndex < 0 {
 		item.StepIndex = 0
 	}
+	if item.BuriedUntil != nil && item.BuriedUntil.IsZero() {
+		item.BuriedUntil = nil
+	}
 }
 
 // ValidateVocabItem verifies required fields before persisting a VocabItem.
@@ -144,14 +148,15 @@ func MatchesVocabFilter(item models.VocabItem, filter VocabFilter) bool {
 	if wantStatus := strings.ToLower(strings.TrimSpace(filter.Status)); wantStatus != "" && strings.ToLower(item.Status) != wantStatus {
 		return false
 	}
-	if filter.DueOnly {
-		now := filter.Now
-		if now.IsZero() {
-			now = time.Now().UTC()
-		}
-		if !srs.IsDue(item, now) {
-			return false
-		}
+	now := filter.Now
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	if wantCategory := strings.ToLower(strings.TrimSpace(filter.Category)); wantCategory != "" && srs.ClassifyCardCategory(item, now) != wantCategory {
+		return false
+	}
+	if filter.DueOnly && !srs.IsDue(item, now) {
+		return false
 	}
 	return true
 }

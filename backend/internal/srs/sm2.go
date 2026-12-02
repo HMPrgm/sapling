@@ -67,8 +67,59 @@ func ParseReviewRating(raw string) (ReviewRating, bool) {
 	}
 }
 
+// NextDayStartUTC returns midnight UTC of the calendar day following now.
+func NextDayStartUTC(now time.Time) time.Time {
+	if now.IsZero() {
+		now = time.Now().UTC()
+	} else {
+		now = now.UTC()
+	}
+	return now.Truncate(24 * time.Hour).Add(24 * time.Hour)
+}
+
+// IsBuried reports whether item is currently buried at now.
+func IsBuried(item models.VocabItem, now time.Time) bool {
+	if item.BuriedUntil == nil || item.BuriedUntil.IsZero() {
+		return false
+	}
+	if now.IsZero() {
+		now = time.Now().UTC()
+	} else {
+		now = now.UTC()
+	}
+	return item.BuriedUntil.After(now)
+}
+
+// ClassifyCardCategory resolves an item into one of Anki's seven learning/maturity categories.
+func ClassifyCardCategory(item models.VocabItem, now time.Time) string {
+	if item.Suspended {
+		return models.CardCategorySuspended
+	}
+	if IsBuried(item, now) {
+		return models.CardCategoryBuried
+	}
+
+	state := strings.ToLower(strings.TrimSpace(item.CardState))
+	switch state {
+	case models.CardStateLearning:
+		return models.CardCategoryLearning
+	case models.CardStateRelearning:
+		return models.CardCategoryRelearning
+	case models.CardStateReview:
+		if item.IntervalDays >= models.MatureIntervalDays {
+			return models.CardCategoryMature
+		}
+		return models.CardCategoryYoung
+	default:
+		return models.CardCategoryNew
+	}
+}
+
 // IsDue reports whether item should appear in a due-card study queue at now.
 func IsDue(item models.VocabItem, now time.Time) bool {
+	if item.Suspended || IsBuried(item, now) {
+		return false
+	}
 	if item.CardState == "" || item.CardState == models.CardStateNew {
 		return true
 	}
@@ -80,6 +131,43 @@ func IsDue(item models.VocabItem, now time.Time) bool {
 		cutoff = cutoff.Add(LearnAheadWindow)
 	}
 	return !item.DueAt.After(cutoff)
+}
+
+// CategoryCounts breaks down a collection of cards across all seven Anki card categories.
+type CategoryCounts struct {
+	New        int `json:"new"`
+	Learning   int `json:"learning"`
+	Relearning int `json:"relearning"`
+	Young      int `json:"young"`
+	Mature     int `json:"mature"`
+	Suspended  int `json:"suspended"`
+	Buried     int `json:"buried"`
+	Total      int `json:"total"`
+}
+
+// CountCategories tallies items across new, learning, relearning, young, mature, suspended, and buried.
+func CountCategories(items []models.VocabItem, now time.Time) CategoryCounts {
+	var counts CategoryCounts
+	for _, item := range items {
+		switch ClassifyCardCategory(item, now) {
+		case models.CardCategoryNew:
+			counts.New++
+		case models.CardCategoryLearning:
+			counts.Learning++
+		case models.CardCategoryRelearning:
+			counts.Relearning++
+		case models.CardCategoryYoung:
+			counts.Young++
+		case models.CardCategoryMature:
+			counts.Mature++
+		case models.CardCategorySuspended:
+			counts.Suspended++
+		case models.CardCategoryBuried:
+			counts.Buried++
+		}
+	}
+	counts.Total = len(items)
+	return counts
 }
 
 // DueQueueCounts summarizes how many cards are due across Anki's New, Learning, and Review queues.
@@ -184,6 +272,7 @@ func ApplyReview(item models.VocabItem, rating ReviewRating, now time.Time) (Sch
 	dueAt := now.Add(delay)
 	item.LastReviewedAt = &reviewedAt
 	item.DueAt = &dueAt
+	item.BuriedUntil = nil
 	item.UpdatedAt = now
 
 	return ScheduleResult{

@@ -17,6 +17,20 @@ const (
 	CardStateRelearning = "relearning"
 )
 
+// CardCategory values classify vocab cards by Anki maturity and hold state.
+const (
+	CardCategoryNew        = "new"
+	CardCategoryLearning   = "learning"
+	CardCategoryRelearning = "relearning"
+	CardCategoryYoung      = "young"
+	CardCategoryMature     = "mature"
+	CardCategorySuspended  = "suspended"
+	CardCategoryBuried     = "buried"
+)
+
+// MatureIntervalDays is Anki's standard threshold separating Young (<21d) from Mature (>=21d) cards.
+const MatureIntervalDays = 21.0
+
 // DefaultEaseFactor and MinEaseFactor define the classic SM-2 ease bounds.
 const (
 	DefaultEaseFactor = 2.5
@@ -43,6 +57,22 @@ func IsValidCardState(state string) bool {
 	}
 }
 
+// IsValidCardCategory reports whether category is one of the seven Anki card categories.
+func IsValidCardCategory(category string) bool {
+	switch category {
+	case CardCategoryNew,
+		CardCategoryLearning,
+		CardCategoryRelearning,
+		CardCategoryYoung,
+		CardCategoryMature,
+		CardCategorySuspended,
+		CardCategoryBuried:
+		return true
+	default:
+		return false
+	}
+}
+
 // VocabItem represents a vocabulary note or study card belonging to a user.
 type VocabItem struct {
 	ID                 string     `json:"id" firestore:"id"`
@@ -59,6 +89,8 @@ type VocabItem struct {
 	InDeck             bool       `json:"inDeck" firestore:"inDeck"`
 	Status             string     `json:"status" firestore:"status"`
 	CardState          string     `json:"cardState" firestore:"cardState"`
+	Suspended          bool       `json:"suspended" firestore:"suspended"`
+	BuriedUntil        *time.Time `json:"buriedUntil,omitempty" firestore:"buriedUntil,omitempty"`
 	DueAt              *time.Time `json:"dueAt,omitempty" firestore:"dueAt,omitempty"`
 	IntervalDays       float64    `json:"intervalDays" firestore:"intervalDays"`
 	EaseFactor         float64    `json:"easeFactor" firestore:"easeFactor"`

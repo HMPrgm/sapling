@@ -2,8 +2,100 @@ import { Video } from './videos';
 
 export type VocabStatus = 'new' | 'learning' | 'known';
 export type CardState = 'new' | 'learning' | 'review' | 'relearning';
+export type CardCategory =
+  | 'new'
+  | 'learning'
+  | 'relearning'
+  | 'young'
+  | 'mature'
+  | 'suspended'
+  | 'buried';
 export type CardMode = 'cloze' | 'basic';
 export type ReviewRating = 'again' | 'hard' | 'good' | 'easy';
+
+export const MATURE_INTERVAL_DAYS = 21;
+
+export const ALL_CARD_CATEGORIES: CardCategory[] = [
+  'new',
+  'learning',
+  'relearning',
+  'young',
+  'mature',
+  'suspended',
+  'buried',
+];
+
+export const CARD_CATEGORY_META: Record<
+  CardCategory,
+  {
+    label: string;
+    description: string;
+    badgeClass: string;
+    activeFilterClass: string;
+    barClass: string;
+  }
+> = {
+  new: {
+    label: 'New',
+    description: 'Never reviewed yet',
+    badgeClass: 'bg-blue-100 dark:bg-blue-900/40 text-blue-700 dark:text-blue-300',
+    activeFilterClass: 'border-blue-600 bg-blue-600 text-white',
+    barClass: 'bg-blue-500',
+  },
+  learning: {
+    label: 'Learning',
+    description: 'In initial learning steps',
+    badgeClass: 'bg-red-100 dark:bg-red-900/40 text-red-700 dark:text-red-300',
+    activeFilterClass: 'border-red-600 bg-red-600 text-white',
+    barClass: 'bg-red-500',
+  },
+  relearning: {
+    label: 'Relearning',
+    description: 'Lapsed and being relearned',
+    badgeClass: 'bg-orange-100 dark:bg-orange-900/40 text-orange-700 dark:text-orange-300',
+    activeFilterClass: 'border-orange-500 bg-orange-500 text-white',
+    barClass: 'bg-orange-500',
+  },
+  young: {
+    label: 'Young',
+    description: 'Graduated with interval < 21d',
+    badgeClass: 'bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300',
+    activeFilterClass: 'border-emerald-600 bg-emerald-600 text-white',
+    barClass: 'bg-emerald-500',
+  },
+  mature: {
+    label: 'Mature',
+    description: 'Graduated with interval >= 21d',
+    badgeClass: 'bg-green-200/80 dark:bg-green-900/60 text-green-800 dark:text-green-200',
+    activeFilterClass: 'border-green-700 bg-green-700 text-white',
+    barClass: 'bg-green-700',
+  },
+  suspended: {
+    label: 'Suspended',
+    description: 'Paused until manually resumed',
+    badgeClass: 'bg-zinc-200 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300',
+    activeFilterClass: 'border-zinc-700 bg-zinc-700 text-white',
+    barClass: 'bg-zinc-400 dark:bg-zinc-500',
+  },
+  buried: {
+    label: 'Buried',
+    description: 'Skipped until tomorrow',
+    badgeClass: 'bg-amber-100 dark:bg-amber-900/40 text-amber-800 dark:text-amber-300',
+    activeFilterClass: 'border-amber-600 bg-amber-600 text-white',
+    barClass: 'bg-amber-500',
+  },
+};
+
+export interface CategoryCounts {
+  new: number;
+  learning: number;
+  relearning: number;
+  young: number;
+  mature: number;
+  suspended: number;
+  buried: number;
+  total: number;
+}
 
 export type RatingPreviewMap = Record<ReviewRating, string>;
 
@@ -93,6 +185,7 @@ export interface ReviewStats {
 export interface VocabLibraryResponse {
   items: VocabItem[];
   queueCounts?: DueQueueCounts;
+  categoryCounts?: CategoryCounts;
   reviewStats?: ReviewStats;
   ratingPreviews?: Record<string, RatingPreviewMap>;
 }
@@ -120,6 +213,8 @@ export interface VocabItem {
   inDeck: boolean;
   status: VocabStatus;
   cardState?: CardState;
+  suspended?: boolean;
+  buriedUntil?: string | null;
   dueAt?: string;
   intervalDays?: number;
   easeFactor?: number;
@@ -293,8 +388,55 @@ export async function reviewVocabCard(
 }
 
 const LEARN_AHEAD_WINDOW_MS = 20 * 60 * 1000;
+const ONE_DAY_MS = 24 * 60 * 60 * 1000;
+
+export function getNextDayStartIso(nowMs = Date.now()): string {
+  const dayStart = Math.floor(nowMs / ONE_DAY_MS) * ONE_DAY_MS;
+  return new Date(dayStart + ONE_DAY_MS).toISOString();
+}
+
+export function isVocabItemBuried(item: VocabItem, nowMs = Date.now()): boolean {
+  if (!item.buriedUntil) return false;
+  const buriedMs = Date.parse(item.buriedUntil);
+  return !Number.isNaN(buriedMs) && buriedMs > nowMs;
+}
+
+export function classifyCardCategory(item: VocabItem, nowMs = Date.now()): CardCategory {
+  if (item.suspended) return 'suspended';
+  if (isVocabItemBuried(item, nowMs)) return 'buried';
+
+  const state = item.cardState || 'new';
+  switch (state) {
+    case 'learning':
+      return 'learning';
+    case 'relearning':
+      return 'relearning';
+    case 'review':
+      return (item.intervalDays ?? 0) >= MATURE_INTERVAL_DAYS ? 'mature' : 'young';
+    default:
+      return 'new';
+  }
+}
+
+export function countCardCategories(items: VocabItem[], nowMs = Date.now()): CategoryCounts {
+  const counts: CategoryCounts = {
+    new: 0,
+    learning: 0,
+    relearning: 0,
+    young: 0,
+    mature: 0,
+    suspended: 0,
+    buried: 0,
+    total: items.length,
+  };
+  for (const item of items) {
+    counts[classifyCardCategory(item, nowMs)] += 1;
+  }
+  return counts;
+}
 
 export function isVocabItemDue(item: VocabItem, nowMs = Date.now()): boolean {
+  if (item.suspended || isVocabItemBuried(item, nowMs)) return false;
   const state = item.cardState || 'new';
   if (state === 'new') return true;
   if (!item.dueAt) return true;
@@ -355,6 +497,12 @@ export function formatDueBadge(
   item: VocabItem,
   nowMs = Date.now()
 ): { label: string; isDue: boolean; bucket: 'new' | 'learning' | 'review' } {
+  if (item.suspended) {
+    return { label: 'Suspended', isDue: false, bucket: 'review' };
+  }
+  if (isVocabItemBuried(item, nowMs)) {
+    return { label: 'Buried until tomorrow', isDue: false, bucket: 'review' };
+  }
   const state = item.cardState || 'new';
   if (state === 'new') {
     return { label: 'New', isDue: true, bucket: 'new' };
@@ -459,6 +607,9 @@ export async function updateVocabNote(params: {
     contextTranslation?: string;
     inDeck?: boolean;
     status?: VocabStatus;
+    suspended?: boolean;
+    buried?: boolean;
+    buriedUntil?: string | null;
   };
   currentNotes: VocabItem[];
 }): Promise<VocabItem> {
@@ -467,6 +618,14 @@ export async function updateVocabNote(params: {
     let updatedItem: VocabItem | null = null;
     const nextNotes = currentNotes.map((item) => {
       if (item.id !== id) return item;
+      const resolvedBuriedUntil =
+        patch.buriedUntil !== undefined
+          ? patch.buriedUntil
+          : patch.buried !== undefined
+            ? patch.buried
+              ? getNextDayStartIso()
+              : null
+            : item.buriedUntil;
       updatedItem = {
         ...item,
         ...patch,
@@ -477,6 +636,7 @@ export async function updateVocabNote(params: {
           patch.contextTranslation !== undefined
             ? patch.contextTranslation.trim()
             : item.contextTranslation,
+        buriedUntil: resolvedBuriedUntil,
         updatedAt: new Date().toISOString(),
       };
       return updatedItem;
